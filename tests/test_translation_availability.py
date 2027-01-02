@@ -39,7 +39,10 @@ def test_arabic_offline_warning_points_from_the_source_to_the_target():
 
 @pytest.mark.parametrize('language', ('en', 'ru', 'es', 'de', 'fr', 'zh'))
 @pytest.mark.parametrize('download', (False, True))
-def test_real_recovery_prompt_fits_and_lists_only_ready_choices(app, missing_models, language, download):
+def test_real_recovery_prompt_fits_and_lists_only_ready_choices(app, missing_models, language, download, monkeypatch):
+    # The machine running the suite may have real API connections in its key store.
+    monkeypatch.setattr(main, 'get_cached_config', lambda: {})
+    monkeypatch.setattr('provider_secrets.get_key', lambda *_: '')
     from styled_dialogs import StyledMessageBox
     parent = QtWidgets.QWidget()
     parent.current_interface_language = language

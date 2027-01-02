@@ -113,7 +113,7 @@ def resident_bytes():
         return None
 
 
-def memory_pressure_high():
+def memory_pressure_high(*, critical=False):
     """Cheap snapshot; callers sample only while an OCR model is in use."""
     try:
         if os.name == 'nt':
@@ -125,6 +125,8 @@ def memory_pressure_high():
             status = MemoryStatus()
             status.length = ctypes.sizeof(status)
             if ctypes.WinDLL('kernel32').GlobalMemoryStatusEx(ctypes.byref(status)):
+                if critical:
+                    return status.load >= 95 or status.available_physical < 1024**3
                 return status.load >= 85 or status.available_physical < 512 * 1024**2
         elif os.path.isfile('/proc/meminfo'):
             with open('/proc/meminfo', encoding='ascii') as stream:
@@ -133,4 +135,4 @@ def memory_pressure_high():
                         return int(line.split()[1]) < 512 * 1024
     except (OSError, ValueError):
         return True
-    return False
+    return critical

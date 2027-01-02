@@ -102,6 +102,56 @@ PARAGRAPH_TEXT = {
 }
 
 
+SMART_OCR_TEXT = {
+    'en': ('Smart OCR (experimental)',
+           'When translating an area with RapidOCR or Tesseract, chooses how to process supported lines on this device. '
+           'On Windows, it can also speed up Dynamic translation with RapidOCR. Turn off to use standard OCR.'),
+    'ru': ('Smart OCR (эксперимент)',
+           'При переводе области с RapidOCR или Tesseract локально подбирает способ обработки для поддерживаемых строк. '
+           'В Windows также может ускорить динамический перевод с RapidOCR. Выключите для обычного распознавания.'),
+    'es': ('Smart OCR (experimental)',
+           'Al traducir un área con RapidOCR o Tesseract, elige en el dispositivo cómo procesar las líneas compatibles. '
+           'En Windows también puede acelerar la traducción dinámica con RapidOCR. Desactívalo para usar el OCR estándar.'),
+    'de': ('Smart OCR (experimentell)',
+           'Wählt bei der Bereichsübersetzung mit RapidOCR oder Tesseract lokal die Verarbeitung für unterstützte Zeilen. '
+           'Unter Windows kann es auch die dynamische Übersetzung mit RapidOCR beschleunigen. Für die normale Texterkennung ausschalten.'),
+    'fr': ('Smart OCR (expérimental)',
+           'Lors de la traduction d’une zone avec RapidOCR ou Tesseract, choisit sur l’appareil le traitement des lignes prises en charge. '
+           'Sous Windows, peut aussi accélérer la traduction dynamique avec RapidOCR. Désactivez cette option pour utiliser l’OCR standard.'),
+    'zh': ('Smart OCR（实验性）',
+           '使用 RapidOCR 或 Tesseract 翻译选定区域时，在本机为支持的文本行选择处理方式。'
+           '在 Windows 上，还可加快使用 RapidOCR 的动态翻译。关闭后使用常规文字识别。'),
+    'pt': ('Smart OCR (experimental)',
+           'Ao traduzir uma área com RapidOCR ou Tesseract, escolhe no dispositivo como processar as linhas compatíveis. '
+           'No Windows, também pode acelerar a tradução dinâmica com RapidOCR. Desative para usar o OCR padrão.'),
+    'it': ('Smart OCR (sperimentale)',
+           'Quando traduci un’area con RapidOCR o Tesseract, sceglie sul dispositivo come elaborare le righe supportate. '
+           'Su Windows può anche velocizzare la traduzione dinamica con RapidOCR. Disattiva per usare il riconoscimento standard.'),
+    'ar': ('Smart OCR (تجريبي)',
+           'عند ترجمة منطقة باستخدام RapidOCR أو Tesseract، يختار طريقة معالجة الأسطر المدعومة على جهازك. '
+           'على Windows، قد يسرّع أيضًا الترجمة المباشرة باستخدام RapidOCR. عطّله للعودة إلى التعرف العادي على النص.'),
+    'tr': ('Smart OCR (deneysel)',
+           'RapidOCR veya Tesseract ile bir bölgeyi çevirirken desteklenen satırların nasıl işleneceğini cihazda seçer. '
+           'Windows’ta RapidOCR ile dinamik çeviriyi de hızlandırabilir. Standart OCR için kapatın.'),
+    'hi': ('Smart OCR (प्रायोगिक)',
+           'RapidOCR या Tesseract से किसी क्षेत्र का अनुवाद करते समय समर्थित पंक्तियों को संसाधित करने का तरीका इसी डिवाइस पर चुनता है। '
+           'Windows पर यह RapidOCR के साथ डायनामिक अनुवाद को भी तेज़ कर सकता है। सामान्य OCR के लिए इसे बंद करें।'),
+    'id': ('Smart OCR (eksperimental)',
+           'Saat menerjemahkan area dengan RapidOCR atau Tesseract, fitur ini memilih cara memproses baris yang didukung di perangkat ini. '
+           'Di Windows, fitur ini juga dapat mempercepat terjemahan dinamis dengan RapidOCR. Nonaktifkan untuk memakai OCR standar.'),
+}
+
+
+def translate_ocr_flags(settings, lang):
+    from styled_dialogs import tooltip_text
+    for control, catalog in ((settings.ocr_join_paragraphs_checkbox, PARAGRAPH_TEXT),
+                             (settings.smart_ocr_checkbox, SMART_OCR_TEXT)):
+        caption, hint = catalog.get(lang, catalog['en'])
+        control.setText(caption)
+        control.setToolTip(tooltip_text(hint))
+        control.setAccessibleDescription(hint)
+
+
 # The compact Dynamic column keeps full explanations in the existing hints.
 DYNAMIC_COMPACT = {
     'en': ('Interval:', 'Opacity:', 'Pause when inactive', 'Pause / Stop toolbar'),
@@ -603,19 +653,20 @@ def organize(settings, general_layout, form, updates_layout, dim_row):
     settings.ocr_engine_combo.setFixedSize(180, 28)
     grid.addWidget(settings.ocr_engine_label, 0, 1)
     grid.addWidget(settings.ocr_engine_combo, 0, 2)
-    caption, hint = PARAGRAPH_TEXT.get(lang, PARAGRAPH_TEXT['en'])
-    settings.ocr_join_paragraphs_checkbox = AlignedCheckBox(caption, content)
-    paragraph_flag = settings.ocr_join_paragraphs_checkbox
-    paragraph_flag.setChecked(settings.parent.config.get('ocr_join_paragraphs', True) is True)
-    paragraph_flag.setToolTip(tooltip_text(hint))
-    paragraph_flag.setAccessibleDescription(hint)
-    paragraph_flag.toggled.connect(lambda checked: settings.auto_save_setting('ocr_join_paragraphs', bool(checked)))
-    for row, control in enumerate((paragraph_flag, settings.keep_visible_checkbox,
-                                   settings.freeze_screen_checkbox)):
+    settings.ocr_join_paragraphs_checkbox = AlignedCheckBox(content)
+    settings.smart_ocr_checkbox = AlignedCheckBox(content)
+    translate_ocr_flags(settings, lang)
+    for control, key, default in (
+            (settings.ocr_join_paragraphs_checkbox, 'ocr_join_paragraphs', True),
+            (settings.smart_ocr_checkbox, 'smart_ocr_enabled', False)):
+        control.setChecked(settings.parent.config.get(key, default) is True)
+        control.toggled.connect(lambda checked, key=key: settings.auto_save_setting(key, checked))
+    for row, control in enumerate((settings.ocr_join_paragraphs_checkbox, settings.smart_ocr_checkbox,
+                                   settings.keep_visible_checkbox, settings.freeze_screen_checkbox)):
         control.setParent(content)
         grid.addWidget(_flag(control), row, 0, 1, 1 if row == 0 else 3, Qt.AlignLeft)
     settings.dim_screen_during_ocr_checkbox.setParent(content)
-    grid.addWidget(_flag(settings.dim_screen_during_ocr_checkbox), 3, 0, Qt.AlignLeft)
+    grid.addWidget(_flag(settings.dim_screen_during_ocr_checkbox), 4, 0, Qt.AlignLeft)
     dim_controls = QWidget(content)
     settings.ocr_dimming_options = dim_controls
     dim_controls.setFixedHeight(28)
@@ -630,10 +681,10 @@ def organize(settings, general_layout, form, updates_layout, dim_row):
     dim_layout.addWidget(settings.ocr_dim_strength_label)
     dim_layout.addWidget(settings.ocr_dim_strength_control)
     dim_controls.setEnabled(settings.dim_screen_during_ocr_checkbox.isChecked())
-    grid.addWidget(dim_controls, 3, 1, 1, 2)
+    grid.addWidget(dim_controls, 4, 1, 1, 2)
     settings.copy_notification_checkbox.setParent(content)
-    grid.addWidget(_flag(settings.copy_notification_checkbox), 4, 0, 1, 3, Qt.AlignLeft)
-    grid.setRowStretch(5, 1)
+    grid.addWidget(_flag(settings.copy_notification_checkbox), 5, 0, 1, 3, Qt.AlignLeft)
+    grid.setRowStretch(6, 1)
     settings.ocr_settings_content = content
     settings.ocr_settings_scroll = _scroll(settings.settings_ocr_page, content, 'ocrSettingsScroll')
     root.addWidget(settings.ocr_settings_scroll, 1)

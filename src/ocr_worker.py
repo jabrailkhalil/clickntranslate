@@ -112,12 +112,23 @@ def _rapidocr_engine(request=None):
     from rapidocr_models import create_engine
     request = request or {}
     key = (request.get('root_dir') or '', request.get('language_code') or 'en')
+    managed = request.get('component_models_only') is True
+    options = {}
+    if managed:
+        key += ('component',)
+        options['managed'] = True
+    if request.get('respect_affinity') is True:
+        from rapidocr_models import _thread_budget
+        threads = _thread_budget(None, respect_affinity=True)
+        if threads is not None:
+            key += (threads,)
+            options['thread_limit'] = threads
     if _SERVING and _RESIDENT_KEY == key and _RESIDENT_ENGINE is not None:
         return _RESIDENT_ENGINE
     if _SERVING:
         _RESIDENT_ENGINE = None
         gc.collect()
-    engine = create_engine(_rapidocr_class(), key[1], key[0])
+    engine = create_engine(_rapidocr_class(), key[1], key[0], **options)
     if _SERVING:
         _RESIDENT_KEY, _RESIDENT_ENGINE = key, engine
     return engine
@@ -148,10 +159,223 @@ def _exercise_rapidocr(engine, probe):
     engine(probe, use_det=original)
 
 
+def check_han_width(row, original, features, read):
+    """Check for skipped Han characters without rewriting existing characters."""
+    import re
+    from PIL import ImageOps
+    from screen_reader import confident_original, rapid_views
+
+    text = row['text']
+    allowed = r'[\u3400-\u9fff，。！？、：；“”]+'
+    height = features[1]
+    # Do not retry ordinary short labels or mixed numbers and commands.
+    limit = 1.05 if len(text) >= 14 and '“' in text and '”' in text else 1.15
+    if (not 10 <= len(text) <= 68 or not re.fullmatch(allowed, text)
+            or original.width <= limit * len(text) * height):
+        return row
+
+    def extension(result, label):
+        if (not isinstance(result, dict) or result.get('error')
+                or result.get('label') != label or result.get('screen_line') is not True
+                or type(result.get('boxes_count')) is not int or result['boxes_count'] != 1
+                or type(result.get('confidence')) not in (int, float)
+                or not .95 <= result['confidence'] <= 1):
+            return ''
+        longer = result.get('text')
+        if (not isinstance(longer, str) or not len(text) < len(longer) <= min(72, len(text)+max(2, len(text)//3))
+                or not re.fullmatch(allowed, longer)):
+            return ''
+        pos = 0
+        for char in longer:
+            if pos < len(text) and text[pos] == char:
+                pos += 1
+            elif not '\u3400' <= char <= '\u9fff':
+                return ''
+        return longer if pos == len(text) else ''
+
+    views = rapid_views(original, features)
+    frame = read(*views[2])
+    longer = extension(frame, 'frame')
+    if not longer:
+        # Long lines can lose several characters even at near-unit confidence.
+        # Check two distinct wider margins only when the ink itself spans
+        # more space than the reported Han characters would normally occupy.
+        shorter = frame.get('text') if isinstance(frame, dict) else None
+        if (len(text) < 14 or not isinstance(shorter, str) or not shorter
+                or len(shorter) > len(text) or frame.get('error')
+                or frame.get('screen_line') is not True or frame.get('label') != 'frame'
+                or type(frame.get('boxes_count')) is not int or frame['boxes_count'] != 1
+                or type(frame.get('confidence')) not in (int, float)
+                or not .95 <= frame['confidence'] <= 1):
+            return row
+        remaining = iter(text)
+        if not all(char in remaining for char in shorter):
+            return row
+        plane = features[0]
+        ink = plane.point([255 if v < 130 else 0 for v in range(256)]).getbbox()
+        if not ink or ink[2] - ink[0] <= 1.10 * height * len(text):
+            return row
+        pad = round(.50 * height)
+        frame = read('wide', ImageOps.expand(plane, pad, fill=255).convert('RGB'))
+        longer = extension(frame, 'wide')
+        if not longer or frame['confidence'] < .98:
+            return row
+        other = read('wider', ImageOps.expand(plane, max(pad+1, round(.65*height)), fill=255).convert('RGB'))
+        if extension(other, 'wider') != longer or other['confidence'] < .98:
+            return row
+    elif len(text) < 14:
+        other = read(*views[1])
+        if extension(other, 'tone') != longer:
+            return row
+    else:
+        # Keep the second image distinct from the 15% scaled frame.
+        border = max(4, round(.33*height))
+        padded = ImageOps.expand(features[0], border, fill=255).convert('RGB')
+        if padded.size == views[2][1].size:
+            return row
+        other = read('margin', padded)
+        if extension(other, 'margin') != longer:
+            other = read(*views[1])
+            if extension(other, 'tone') != longer:
+                return row
+    candidate = dict(frame, label='colour', confidence=min(other['confidence'], frame['confidence']))
+    return candidate if confident_original(candidate, 'zh', features) else row
+
+
+def _recognize_local_line(engine, original, code):
+    """Send only the captured pixels over IPC. Construct further views on demand."""
+    from screen_reader import analyze, compact_line, confident_original, rapid_views, read_without_detection
+    features = analyze(original)
+
+    def read(label, image):
+        start = time.perf_counter()
+        items = read_without_detection(engine, image, code)
+        record = _result_for_items(label, items, (time.perf_counter() - start) * 1000.0)
+        record['screen_line'] = True
+        return record
+
+    if features is None:
+        from screen_reader import edge_line
+        if not edge_line(original, code):
+            return []
+        result = read('colour', original)
+        result['edge_line'] = True
+        return [result]
+
+    smaller = compact_line(original, features, code)
+    if smaller is not None:
+        row = read('colour', smaller)
+        if confident_original(row, code, features):
+            row.update(early_line=True, compact=True)
+            return [row]
+    row = read('colour', original)
+    if confident_original(row, code, features):
+        if code == 'zh':
+            try:
+                row = check_han_width(row, original, features, read)
+            except Exception:
+                # The original line passed all checks before the optional retry.
+                pass
+        row['early_line'] = True
+        return [row]
+    if code == 'ar':
+        row['can_reuse_colour'] = True
+    return [row] + [read(name, im) for name, im in rapid_views(original, features)[1:]]
+
+
+def _compact_page(engine, images, code):
+    """Try two bounded detections. If they disagree, use the normal page selector."""
+    from copy import copy
+    from screen_reader import matching_pages
+    # Retain sessions on the resident engine when the first request is compact.
+    if engine.use_rec:
+        engine._load_rec_model()
+    if engine.use_cls:
+        engine._load_cls_model()
+    local = copy(engine)
+    local.text_det = copy(engine._load_det_model())
+    local.text_det.limit_side_len = 256
+    rows = []
+    for spec in images[:2]:
+        with Image.open(spec['path']) as opened:
+            image = opened.convert('RGB')
+        started = time.perf_counter()
+        items = _parse_rapidocr_output(local(image), image=image, engine=local, language_code=code)
+        row = _result_for_items(spec['label'], items, (time.perf_counter() - started) * 1000)
+        if not row['text'] or row['confidence'] < .89:
+            return None
+        rows.append(row)
+    if matching_pages(rows, code):
+        return rows
+    return None
+
+
+def _review_counter(engine, image, row):
+    """Reuse the resident detector for uncertain numeric labels, preserving values."""
+    from smart_ocr_live import confirms_unsigned_counter, needs_sign_check, repeated_count_disagrees
+    text = row['text']
+    check_sign = needs_sign_check(text)
+    if row['confidence'] >= .94 and not check_sign:
+        return row
+    has_value = any(c.isdecimal() for c in text)
+    # A missing digit can look like a single glyph after a label. Defer
+    # ambiguous labels to the detector without inventing a numeric value.
+    prefix, separator, suffix = text.rpartition(':')
+    if not has_value and not (separator and prefix.strip() and len(suffix.strip()) == 1):
+        return row
+    if (has_value and not check_sign and .75 <= row['confidence'] < .94
+            and isinstance(image, Image.Image) and 16 <= image.height <= 180 and image.width <= 1200):
+        # A second CTC view can confirm a near-threshold reading. It is
+        # never allowed to change text. Explicit signs always need detection.
+        import re
+        if re.fullmatch(r'[A-Za-z]{3,18}:? [0-9]{1,10}', text):
+            try:
+                from PIL import ImageOps
+                from screen_reader import read_without_detection
+                gray = ImageOps.autocontrast(image.convert('L'), cutoff=1)
+                wide = gray.resize((round(1.5*image.width), image.height), Image.Resampling.BICUBIC)
+                items = read_without_detection(engine, wide.convert('RGB'), 'en')
+                other = _result_for_items(row['label'], items, 0)
+                if .94 <= other['confidence'] <= 1:
+                    if other['text'] == text:
+                        return other
+                    # The detector cannot arbitrate different digit counts.
+                    # Leave the initial reading for the original-pixel check.
+                    if repeated_count_disagrees(text, other['text']):
+                        return row
+            except Exception:
+                pass
+    try:
+        from smart_ocr import _numbers
+        items = _parse_rapidocr_output(engine(image), image=image, engine=engine, language_code='en')
+        checked = _result_for_items(row['label'], items, 0)
+        if check_sign:
+            if confirms_unsigned_counter(text, checked['text'], checked['confidence']):
+                return checked
+            return row
+        if not has_value:
+            return checked if checked['text'].strip() else row
+        if (checked['confidence'] > row['confidence']
+                and _numbers(checked['text']) == _numbers(text)):
+            return checked
+    except Exception:
+        # A detector can be unavailable even with an active line recognizer.
+        pass
+    return row
+
+
 def _recognize_rapidocr(request):
     engine = _rapidocr_engine(request)
     results = []
     images = request.get('images') or []
+    if (request.get('compact_page') is True and request.get('language_code') in ('ja', 'zh')
+            and [entry.get('label') for entry in images] == ['raw', 'enhanced', 'binary']):
+        try:
+            quick = _compact_page(engine, images, request['language_code'])
+            if quick:
+                return quick
+        except Exception:
+            pass  # The unmodified page path also supports older adapters.
     if not images:
         # Availability probes must also exercise lazily loaded native models.
         probe = Image.new('RGB', (96, 40), 'white')
@@ -160,11 +384,74 @@ def _recognize_rapidocr(request):
         label = str(image_request.get("label") or "image")
         try:
             with Image.open(image_request["path"]) as opened:
-                image = opened.convert("RGB").copy()
+                image = opened.convert("RGB")
             started = time.perf_counter()
-            items = _parse_rapidocr_output(engine(image), image=image, engine=engine,
-                                           language_code=request.get("language_code"))
-            results.append(_result_for_items(label, items, (time.perf_counter() - started) * 1000.0))
+            if (request.get('smart_line') == 1 and label == 'smart-line' and len(images) == 1
+                    and (request.get('component_models_only') is True or
+                         (request.get('component_models_only') is False and request.get('bundled_line') is True))
+                    and request.get('allow_download') is False):
+                if type(engine).__module__.startswith('rapidocr_onnxruntime'):
+                    raise RuntimeError('This OCR backend does not support local line recognition.')
+                from screen_reader import read_without_detection
+                items = read_without_detection(engine, image, request['language_code'])
+                row = _result_for_items(label, items, 0)
+                if request.get('check_counter') is True and request['language_code'] == 'en':
+                    row = _review_counter(engine, image, row)
+                row['elapsed_ms'] = (time.perf_counter() - started) * 1000
+                row['smart_line'] = 1
+                return [row]
+            if label == 'game' and len(images) == 1 and request.get('language_code') == 'en':
+                from game_counter import read_game_counter
+                counter = read_game_counter(engine, image)
+                if counter is not None:
+                    results.append(_result_for_items(label, counter, (time.perf_counter()-started)*1000))
+                    continue
+            if (request.get("band_version") == 2 and request.get("screen_line") is True
+                    and label == f"band-{len(results)}" and len(images) <= 4):
+                from ocr_line_config import ENABLED
+                if not ENABLED:
+                    raise ValueError("line mode unavailable")
+                from ocr_line_mode import recognize
+                line = recognize(engine, image, request['language_code'], _result_for_items, check_han_width)
+                line.update(label=label, elapsed_ms=(time.perf_counter()-started)*1000)
+                results.append(line)
+                continue
+            if (request.get("screen_line") is True and request.get("local_views") is True
+                    and label == 'colour' and len(images) == 1
+                    and request.get('language_code') in ('en', 'ru', 'zh', 'ko', 'ja', 'ar')):
+                return _recognize_local_line(engine, image, request['language_code'])
+            word_mode = (request.get("arabic_word") is True and request.get("language_code") == "ar"
+                         and label == "word" and len(images) == 1)
+            reuse = (request.get("reuse_colour") is True and len(images) == 2
+                     and [v.get("label") for v in images] == ["wide", "pad"])
+            line_mode = (request.get("arabic_line") is True and request.get("language_code") == "ar"
+                         and (reuse or len(images) == 3 and label in {"colour", "wide", "pad"}))
+            screen_mode = (request.get("screen_line") is True
+                           and request.get("language_code") in ("ar", "en", "ru", "ja", "zh", "ko")
+                           and len(images) == 3 and label in {"colour", "tone", "frame"})
+            if screen_mode:
+                from screen_reader import read_without_detection
+                items = read_without_detection(engine, image, request["language_code"])
+            elif word_mode or line_mode:
+                from arabic_word import rapid_word_items
+                items = rapid_word_items(engine, image)
+            else:
+                items = _parse_rapidocr_output(engine(image), image=image, engine=engine,
+                                              language_code=request.get("language_code"))
+            result = _result_for_items(label, items, (time.perf_counter() - started) * 1000.0)
+            if screen_mode:
+                result["screen_line"] = True
+                if (request.get("single_line_first") is True and not results and label == "colour"
+                        and request["language_code"] != "ar" and result["confidence"] >= .94):
+                    from screen_reader import analyze, confident_original
+                    if confident_original(result, request["language_code"], analyze(image)):
+                        result["early_line"] = True
+                        return [result]
+            if word_mode:
+                result["word_mode"] = True
+            if line_mode:
+                result["line_mode"] = True
+            results.append(result)
         except Exception as exc:
             results.append({"label": label, "text": "", "error": f"{type(exc).__name__}: {exc}"})
     return results
@@ -316,6 +603,20 @@ def run_request(request):
     raise ValueError(f"Unknown OCR engine: {engine}")
 
 
+def _retention(request, message, memory, pressure):
+    """Return (retain, temporary). Never hold a page result under pressure."""
+    if request.get('engine') != 'rapidocr' or memory is None or memory > 384 * 1024**2:
+        return False, False
+    if not pressure():
+        return True, False
+    if (sys.platform == 'win32' and message.get('selection') is True
+            and request.get('action') == 'recognize' and request.get('images')
+            and any(request.get(flag) is True for flag in ('screen_line', 'arabic_line', 'arabic_word'))
+            and not pressure(critical=True)):
+        return True, True
+    return False, False
+
+
 def serve():
     """No preload: receive the first real request before constructing a model.
 
@@ -363,6 +664,7 @@ def serve():
         # the first actual request before starting that reader, never ahead
         # of user demand. The owner's Windows Job covers parent death here.
         try:
+            release_at = None
             reader_started = False
             if os.name != 'nt':
                 threading.Thread(target=receive, name='OCR-owner', daemon=True).start()
@@ -372,9 +674,13 @@ def serve():
                 try:
                     remaining = lifetime.remaining()
                     timeout = PRESSURE_INTERVAL if remaining is None else min(remaining, PRESSURE_INTERVAL)
+                    if release_at is not None:
+                        timeout = release_at - time.monotonic()
+                        if timeout <= 0:
+                            return 0
                     message = incoming.get(timeout=timeout) if reader_started else read_message()
                 except queue.Empty:
-                    if lifetime.remaining() == 0 or memory_pressure_high():
+                    if release_at is not None or lifetime.remaining() == 0 or memory_pressure_high():
                         return 0
                     continue
                 if message.get('control') == 'wake':
@@ -390,12 +696,14 @@ def serve():
                     with contextlib.redirect_stdout(sys.stderr):
                         payload = run_request(request)
                     memory = resident_bytes()
-                    retain = (request.get('engine') == 'rapidocr' and memory is not None
-                              and memory <= 384 * 1024 * 1024 and not memory_pressure_high())
+                    retain, temporary = _retention(request, message, memory, memory_pressure_high)
+                    release_at = time.monotonic() + 0.5 if temporary else None
                     lifetime.touch()
                 except Exception as error:
+                    temporary = False
                     payload, retain, memory = {'error': f'{type(error).__name__}: {error}'}, False, None
-                send({'id': message['id'], 'result': payload, 'retain': retain, 'resident_bytes': memory})
+                send({'id': message['id'], 'result': payload, 'retain': retain,
+                      'temporary': temporary, 'resident_bytes': memory})
                 if not retain:
                     return 0
                 if not reader_started:

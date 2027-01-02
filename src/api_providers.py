@@ -8,6 +8,8 @@ from dataclasses import dataclass
 import hashlib
 import io
 import json
+import os
+import sys
 import threading
 from functools import wraps
 from urllib.parse import urlsplit
@@ -295,6 +297,9 @@ def validate(provider, config, *, api_key=None):
         raise ProviderError('DeepL API accepts only the official Free or Pro address.')
     if provider == 'yandex-cloud':
         item['model'] = yandex_cloud.model_uri(item['model'], vision=item['vision'])
+    if provider == 'gemini':
+        # ListModels returns "models/{id}". generateContent adds the prefix below.
+        item['model'] = item['model'].removeprefix('models/')
     if BY_KEY[provider].protocol not in {'deepl', 'libre'} and not item['model']:
         raise ProviderError('Set the model in Settings > Translation and OCR > API connections.')
     key = credential(provider, config) if api_key is None else api_key
@@ -416,9 +421,12 @@ def _text_response(spec, item, key, instruction, text, image=None, cancel=None, 
             payload = {'model': model, 'store': False, 'instructions': instruction,
                        'input': [{'role': 'user', 'content': content}], 'max_output_tokens': 8192}
             data = _post(url + '/responses', headers, payload, cancel)
-            if data.get('status') in {'incomplete', 'failed'}:
+            messages = [row for row in data.get('output', []) if row.get('type') == 'message'
+                        and row.get('phase') != 'commentary']
+            if (data.get('status') not in (None, 'completed')
+                    or any(row.get('status') not in (None, 'completed') for row in messages)):
                 raise ProviderError('The model did not complete the response. Try a smaller selection.')
-            parts = [part.get('text', '') for row in data.get('output', []) if row.get('type') == 'message'
+            parts = [part.get('text', '') for row in messages
                      for part in row.get('content', []) if part.get('type') == 'output_text']
         else:
             content = text if image is None else [{'type': 'text', 'text': text},
@@ -550,6 +558,33 @@ def _vision_source_hint(source):
     return f'The selected source language is {language.english_name}. Transcribe other visible languages as written. '
 
 
+# Read once. Live OCR caches a frame for the lifetime of the worker.
+# This opt-in applies only to the route evaluated on Windows.
+_ARABIC_PIXELS = (sys.platform == 'win32' and
+                  os.environ.get('CLICKNTRANSLATE_ARABIC_PIXEL_CHECK') == '1')
+
+
+def _verify_arabic_crop(image, text, cancel):
+    if (not 2 <= len(text) <= 30 or not 16 <= image.width <= 800 or
+            not 12 <= image.height <= 220 or not any(c in text for c in '\u064e\u064f\u0650\u0652')):
+        return text
+    from translater import TranslationCancelledError, _check_translation_cancelled
+    _check_translation_cancelled(cancel)
+    try:
+        # Keep the optional Qt renderer out of startup and other OCR routes.
+        from arabic_pixel_check import verified_word
+        result = verified_word(image, text, cancel)
+    except TranslationCancelledError:
+        raise
+    except Exception as exc:
+        # Never log the selection or the provider's response.
+        import logging
+        logging.getLogger(__name__).debug('Arabic pixel check skipped (%s)', type(exc).__name__)
+        result = text
+    _check_translation_cancelled(cancel)
+    return result
+
+
 def recognize(provider, image, source, target, config, cancel=None):
     item, spec = validate(provider, config), BY_KEY[provider]
     if not spec.vision or not item['vision']:
@@ -581,6 +616,10 @@ def recognize(provider, image, source, target, config, cancel=None):
             raise ValueError
     except (ValueError, KeyError, TypeError, RecursionError):
         raise ProviderError('The model returned an invalid recognition result. Try a smaller selection.') from None
+    # Do not revise a transcript independently of a direct translation.
+    if (_ARABIC_PIXELS and not direct and source == 'ar' and provider == 'yandex-cloud'
+            and item['model'].endswith('/qwen4-35b-a3b/latest')):
+        original = _verify_arabic_crop(image, original, cancel)
     if target and not direct and config.get('ocr_join_paragraphs', True) is True:
         # OCR-only models can still return visual line wraps despite the prompt.
         # Apply the same deterministic step as local OCR before a second service

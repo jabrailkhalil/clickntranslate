@@ -1,6 +1,7 @@
 """Provider limits should preserve the glyph at the edge of each request."""
 import pytest
 
+import translater
 from translation_chunks import PROVIDER_BYTE_LIMITS, provider_chunks, split_text
 
 
@@ -26,6 +27,24 @@ def test_each_possible_byte_boundary_keeps_combining_text_together(engine, unit)
 def test_argos_character_boundary_keeps_whole_visible_units(unit):
     prefix = 'X' * (1801 - len(unit))
     assert provider_chunks(prefix + unit + 'z', 'argos') == [prefix, unit + 'z']
+
+
+@pytest.mark.parametrize('unit', ['لَ', 'لِ', 'لُ', 'لْ', 'لَّ', 'لَّ', 'e\u0301', '👩🏽‍🔬'])
+def test_argos_inner_sentence_limit_keeps_marks_with_their_letter(unit):
+    splitter = translater._SentenceSplitter()
+    for inside in range(1, len(unit)):
+        prefix = 'س' * (translater._MAX_SENTENCE_CHARS - inside)
+        source = prefix + unit + 'كٌ'
+        assert provider_chunks(source, 'argos') == [source]
+        assert splitter.split_sentences(source) == [prefix, unit + 'كٌ']
+
+
+def test_arabic_question_ends_a_sentence_for_requests_and_argos():
+    question = '«مَنْ هَذَا؟» '
+    answer = 'هَذَا مَلِكٌ.'
+    text = question + answer
+    assert split_text(text, max_chars=len(question) + len('هَذَا ')) == [question, answer]
+    assert translater.split_sentences(text) == [question.rstrip(), answer]
 
 
 def test_consecutive_flags_are_paired_from_the_start_of_the_run():

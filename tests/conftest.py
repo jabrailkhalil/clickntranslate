@@ -39,6 +39,13 @@ def active_dropdown():
 
 
 @pytest.fixture(autouse=True)
+def isolated_smart_ocr_preference(monkeypatch):
+    """A desktop profile loaded in one test must not affect standalone workers in the next."""
+    import smart_ocr_config
+    monkeypatch.setattr(smart_ocr_config, '_preference', None)
+
+
+@pytest.fixture(autouse=True)
 def isolated_clipboard(monkeypatch):
     """Exercise copying without replacing text while the user is working."""
     from PyQt5 import QtCore, QtGui, QtWidgets

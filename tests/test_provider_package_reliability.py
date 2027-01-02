@@ -30,7 +30,9 @@ import translater
     'x' * 5001,
     ' \n\t ' * 600,
 ])
-def test_long_translation_preserves_boundaries_and_limits_requests(provider, chunk_function, limit, text):
+def test_long_translation_preserves_boundaries_and_limits_requests(provider, chunk_function, limit, text, monkeypatch):
+    if provider == 'libretranslate':
+        monkeypatch.setenv('CLICKNTRANSLATE_LIBRETRANSLATE_URL', 'https://chosen.invalid')
     def identity(chunk, *_args, **_kwargs):
         assert chunk.strip()
         assert len(chunk.encode('utf-8')) <= limit
@@ -60,7 +62,8 @@ def test_invalid_success_response_tries_next_instance(provider, method, field, i
 
 
 @pytest.mark.parametrize('invalid', [None, '', '  ', 42])
-def test_libretranslate_invalid_response_is_reported(invalid):
+def test_libretranslate_invalid_response_is_reported(invalid, monkeypatch):
+    monkeypatch.setenv('CLICKNTRANSLATE_LIBRETRANSLATE_URL', 'https://chosen.invalid')
     response = mock.Mock(status_code=200)
     response.json.return_value = {'translatedText':invalid}
     with mock.patch.object(translater, '_get_http_session', return_value=SimpleNamespace(post=lambda *args,**kwargs:response)):

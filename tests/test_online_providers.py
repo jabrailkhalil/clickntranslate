@@ -1,3 +1,4 @@
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -24,22 +25,31 @@ class FakeResponse:
 
 
 class LibreTranslateTest(unittest.TestCase):
-    def test_key_gated_instance_is_skipped_for_a_working_one(self):
+    def setUp(self):
+        configured = mock.patch.dict(os.environ, {
+            'CLICKNTRANSLATE_LIBRETRANSLATE_URL': 'https://chosen.invalid',
+            'CLICKNTRANSLATE_LIBRETRANSLATE_API_KEY': '',
+        })
+        configured.start()
+        self.addCleanup(configured.stop)
+
+    def test_only_the_selected_keyless_server_receives_the_text(self):
         calls = []
 
-        def fake_post(url, json=None, timeout=None):
+        def fake_post(url, json=None, timeout=None, allow_redirects=True):
+            self.assertFalse(allow_redirects)
+            self.assertNotIn('api_key', json)
             calls.append(url)
-            if "disroot" in url:
-                return FakeResponse(200, {"translatedText": "привет"})
-            return FakeResponse(400, {"error": "Visit https://portal.libretranslate.com to get an API key"})
+            return FakeResponse(200, {"translatedText": "привет"})
 
         with mock.patch.object(translater, "_get_http_session", return_value=SimpleNamespace(post=fake_post)):
             self.assertEqual(translater.libretranslate("hello", "en", "ru"), "привет")
 
-        self.assertTrue(calls)
+        self.assertEqual(calls, ['https://chosen.invalid/translate'])
 
     def test_server_error_text_reaches_the_user(self):
-        def fake_post(url, json=None, timeout=None):
+        def fake_post(url, json=None, timeout=None, allow_redirects=True):
+            self.assertFalse(allow_redirects)
             return FakeResponse(400, {"error": "Visit https://portal.libretranslate.com to get an API key"})
 
         with mock.patch.object(translater, "_get_http_session", return_value=SimpleNamespace(post=fake_post)):
@@ -51,7 +61,8 @@ class LibreTranslateTest(unittest.TestCase):
     def test_dead_instances_are_not_configured(self):
         source = (ROOT / "src/translater.py").read_text(encoding="utf-8")
 
-        for dead in ("translate.argosopentech.com", "translate.terraprint.co", "lingva.pussthecat.org"):
+        for dead in ("translate.argosopentech.com", "translate.terraprint.co", "lingva.pussthecat.org",
+                     "translate.disroot.org"):
             self.assertNotIn(f"'https://{dead}'", source)
 
 
@@ -107,7 +118,8 @@ class LingvaTest(unittest.TestCase):
     def test_paths_are_sent_intact_in_graphql_variables(self):
         text = 'Open /home/user/file?name=тест#part & 100% ready'
 
-        def fake_post(url, json, timeout):
+        def fake_post(url, json, timeout, allow_redirects=True):
+            self.assertFalse(allow_redirects)
             self.assertTrue(url.endswith('/api/graphql'))
             self.assertEqual(json['variables'], {'source': 'en', 'target': 'ru', 'text': text})
             self.assertNotIn(text, json['query'])
@@ -128,7 +140,8 @@ class LingvaTest(unittest.TestCase):
     def test_reserved_characters_remain_one_rest_query_segment(self):
         text = 'Read?name=тест#part & 100% ready'
 
-        def fake_get(url, timeout):
+        def fake_get(url, timeout, allow_redirects=True):
+            self.assertFalse(allow_redirects)
             parsed = urlsplit(url)
             segments = parsed.path.split('/')
             self.assertEqual(len(segments), 6)
@@ -141,7 +154,8 @@ class LingvaTest(unittest.TestCase):
             self.assertEqual(translater.lingva_translate(text, 'en', 'ru'), 'Открой файл')
 
     def test_failing_instance_falls_through_and_reports_status(self):
-        def fake_get(url, timeout=None):
+        def fake_get(url, timeout=None, allow_redirects=True):
+            self.assertFalse(allow_redirects)
             if "vercel.app" in url or "lingva.ml" in url:
                 return FakeResponse(500, {"error": "An error occurred while retrieving the translation"})
             return FakeResponse(200, {"translation": "привет"})
@@ -149,10 +163,11 @@ class LingvaTest(unittest.TestCase):
         with mock.patch.object(translater, "_get_http_session", return_value=SimpleNamespace(get=fake_get)):
             self.assertEqual(translater.lingva_translate("hello", "en", "ru"), "привет")
 
-    def test_active_vercel_instance_is_configured_first(self):
+    def test_default_vercel_instance_is_configured_first(self):
         calls = []
 
-        def fake_get(url, timeout=None):
+        def fake_get(url, timeout=None, allow_redirects=True):
+            self.assertFalse(allow_redirects)
             calls.append(url)
             return FakeResponse(200, {"translation": "привет"})
 
@@ -164,7 +179,8 @@ class LingvaTest(unittest.TestCase):
     def test_all_instances_down_surfaces_server_message(self):
         urls = []
 
-        def fake_get(url, timeout=None):
+        def fake_get(url, timeout=None, allow_redirects=True):
+            self.assertFalse(allow_redirects)
             urls.append(url)
             return FakeResponse(500, {"error": "An error occurred while retrieving the translation"})
 

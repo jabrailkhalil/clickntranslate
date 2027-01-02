@@ -43,6 +43,9 @@ if _engine_python:
 
 gui_datas = [(str(_SOURCE_ROOT / 'icons'), 'icons')]
 gui_datas += [(str(_SOURCE_ROOT / 'component_root.json'), '.')]
+# Run in the component's isolated CPython, not the GUI interpreter.
+gui_datas += [(str(_SOURCE_ROOT / name), 'live_argos')
+              for name in ('argos_live_worker.py', 'worker_lease.py')]
 gui_binaries = []
 gui_hiddenimports = [
     'tuf.ngclient', 'securesystemslib.signer._crypto_signer',

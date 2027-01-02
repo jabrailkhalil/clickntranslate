@@ -291,12 +291,9 @@ class KeyboardNavigation(QtCore.QObject):
 
     @staticmethod
     def _focus_style(widget, enabled):
-        if (isinstance(widget, (QtWidgets.QPushButton, QtWidgets.QToolButton, QtWidgets.QComboBox))
-                and not sip.isdeleted(widget) and bool(widget.property('keyboardFocus')) != enabled):
-            widget.setProperty('keyboardFocus', enabled)
-            widget.style().unpolish(widget)
-            widget.style().polish(widget)
-            widget.update()
+        if isinstance(widget, (QtWidgets.QPushButton, QtWidgets.QToolButton, QtWidgets.QComboBox)):
+            from button_styles import _set_focus_property
+            _set_focus_property(widget, enabled)
 
     def _show_ring(self, widget):
         self._hide_ring()
@@ -306,10 +303,17 @@ class KeyboardNavigation(QtCore.QObject):
         if widget.window() is not root or isinstance(root, QtWidgets.QMenu):
             return
         self._focus_style(widget, True)
+        if sip.isdeleted(widget):
+            return
         ring = getattr(root, '_keyboard_focus_ring', None)
         # Let the viewport clip the cue as its content scrolls. An overlay on
         # the outer window would stay on top of unrelated rows and the footer.
         overlay_parent = widget if _scroll_area(widget) is not None else root
+        settings_check = isinstance(widget, QtWidgets.QCheckBox) and widget.objectName() == 'settingsPageCheckbox'
+        if settings_check:
+            # The checkbox ends at the last glyph. Its row has room for a
+            # focus outline outside the caption in either layout direction.
+            overlay_parent = widget.parentWidget() or root
         if ring is None or sip.isdeleted(ring):
             ring = root._keyboard_focus_ring = _FocusRing(overlay_parent)
         elif ring.parentWidget() is not overlay_parent:
@@ -322,10 +326,15 @@ class KeyboardNavigation(QtCore.QObject):
             geometry = widget.tabRect(widget.currentIndex()).intersected(geometry)
             if geometry.isEmpty():
                 return
+        if settings_check:
+            option = QtWidgets.QStyleOptionButton()
+            widget.initStyleOption(option)
+            geometry = widget.style().subElementRect(QtWidgets.QStyle.SE_CheckBoxContents, option, widget)
+            geometry.adjust(-4, 0, 4, 0)
+        else:
+            # Keep the outline inside the frame of buttons, fields and tabs.
+            geometry.adjust(3, 3, -3, -3)
         geometry.moveTopLeft(widget.mapTo(overlay_parent, geometry.topLeft()))
-        # One inset cue fits square tabs, rounded controls and joined buttons
-        # without drawing over their outer frame or neighbouring controls.
-        geometry.adjust(3, 3, -3, -3)
         ring.setGeometry(geometry.intersected(overlay_parent.rect()))
         ring.show()
         ring.raise_()
@@ -492,7 +501,7 @@ class KeyboardNavigation(QtCore.QObject):
             self.keyboard = False
             self._hide_ring()
             self._focus_style(self._focused(), False)
-            return False
+            return sip.isdeleted(widget)
         if kind in (QtCore.QEvent.WindowDeactivate, QtCore.QEvent.ApplicationDeactivate):
             self._hide_ring()
             return False
@@ -500,16 +509,18 @@ class KeyboardNavigation(QtCore.QObject):
             self._focus_style(widget, False)
             if self._focused() is widget:
                 self._hide_ring()
-            return False
+            return sip.isdeleted(widget)
         if kind == QtCore.QEvent.FocusIn:
             if event.reason() == QtCore.Qt.MouseFocusReason:
                 self.keyboard = False
                 self._hide_ring()
                 self._focus_style(self._focused(), False)
                 self._focus_style(widget, False)
+                if sip.isdeleted(widget):
+                    return True
             if self.keyboard:
                 self._show_ring(widget)
-            return False
+            return sip.isdeleted(widget)
         if kind in (QtCore.QEvent.Hide, QtCore.QEvent.EnabledChange):
             if self._focused() is widget:
                 self._hide_ring()

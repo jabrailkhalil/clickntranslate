@@ -225,6 +225,7 @@ def test_unsupported_preparation_never_imports_or_starts_native_runtime(engine):
 def test_selected_installed_model_only_and_memory_pressure_blocks_preparation():
     with mock.patch('worker_lease.memory_pressure_high', return_value=False), \
          mock.patch('component_runtime.managed_runtime', return_value={'folder': 'installed'}), \
+         mock.patch.object(ocr, '_python_package_file_present', return_value=True), \
          mock.patch('rapidocr_models.installed_languages', return_value=['ar']), \
          mock.patch.object(ocr, '_call_native_ocr_worker', return_value={'prepared': True}) as call:
         assert not ocr.prepare_selected_ocr('RapidOCR', 'ru')
@@ -274,8 +275,11 @@ def test_old_adapter_does_not_run_useless_one_shot_warmup(tmp_path):
 
 
 def test_layout_ui_construction_does_not_start_readiness():
+    import main
     import ocr_readiness
-    with mock.patch.object(ocr_readiness.SERVICE, 'select') as select:
+    # This file may run in isolation or after tests that restored normal mode.
+    with mock.patch.object(main, 'LAYOUT_EDITOR_MODE', True), \
+         mock.patch.object(ocr_readiness.SERVICE, 'select') as select:
         ocr_readiness.selected({'ocr_engine': 'RapidOCR', 'last_ocr_language': 'ar'})
         select.assert_not_called()
 

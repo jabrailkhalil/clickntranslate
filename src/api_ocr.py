@@ -5,7 +5,7 @@ from PyQt5.QtCore import QThread, pyqtSignal
 def recognize_frame(worker, provider, image, source, target, config, cancel, *, regions=False):
     """Reuse only a pixel-identical frame from the same live OCR session."""
     from api_providers import cache_identity, recognize, recognize_regions
-    from translater import _check_translation_cancelled
+    from translater import TranslationCancelledError, _check_translation_cancelled
     _check_translation_cancelled(cancel)
     read = recognize_regions if regions else recognize
     if not getattr(worker, 'live_region', False) or image.mode != 'RGB' or image.width * image.height > 16_000_000:
@@ -23,17 +23,29 @@ def recognize_frame(worker, provider, image, source, target, config, cancel, *, 
         digest.update(band.tobytes())
     _check_translation_cancelled(cancel)
     connection = cache_identity(provider, config)
-    key = (connection, image.size, digest.digest(), source, target, regions,
-           config.get('ocr_join_paragraphs', True) is True)
+    request = (connection, source, target, regions, config.get('ocr_join_paragraphs', True) is True)
+    key = (request, image.size, digest.digest())
     previous = worker.previous_frame
     worker.previous_frame = None
-    if previous and previous[0] == key:
-        worker.frame_key = key
-        return previous[1]
+    # A key without a result is the first empty read. Confirm it independently.
+    worker.same_frame = previous is not None and previous[0] == key
+    if previous is not None and previous[1] is not None:
+        # Keep the second entry only in region mode. Empty results must
+        # never be confirmed by an out-of-order match.
+        alternate = getattr(worker, 'alternate_frame', None)
+        if not regions and not worker.same_frame:
+            worker.alternate_frame = previous
+        if worker.same_frame:
+            worker.frame_key = key
+            return previous[1]
+        if not regions and alternate and alternate[0] == key and alternate[1] is not None:
+            worker.frame_key = key
+            return alternate[1]
     result = read(provider, image, source, target, config, cancel)
     _check_translation_cancelled(cancel)
-    if connection == cache_identity(provider, config):
-        worker.frame_key = key  # Never reuse an answer across a key rotation.
+    if connection != cache_identity(provider, config):
+        raise TranslationCancelledError('Live OCR connection changed')
+    worker.frame_key = key
     return result
 
 
@@ -59,9 +71,9 @@ class ApiOCRWorker(QThread):
         self.provider, self.image = provider, image.copy()
         self.source, self.target = source, target
         self.config = copy.deepcopy(config)
-        # Only a running dynamic region opts into one-frame reuse.
+        # Only live capture opts into exact frame reuse.
         self.live_region = False
-        self.previous_frame = None
+        self.previous_frame = self.alternate_frame = None
         self.frame_key = None
         self.cancel_requested = False
         self.retry_after = 0

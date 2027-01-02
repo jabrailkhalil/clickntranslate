@@ -260,7 +260,11 @@ def trusted_catalog(root, *, metadata_url=CATALOG_URL, target_url=TARGET_URL, bo
         if info is None or info.length > 2 * 1024 * 1024:
             raise ComponentError('invalid_catalog', 'missing target')
         path = updater.find_cached_target(info) or updater.download_target(info)
-        return parse_catalog(Path(path).read_bytes())
+        catalog = parse_catalog(Path(path).read_bytes())
+        if bootstrap is None and metadata_url == CATALOG_URL and target_url == TARGET_URL:
+            from service_routes import apply_verified
+            apply_verified(catalog.get('public_services'))
+        return catalog
     except ComponentError:
         raise
     except Exception as exc:

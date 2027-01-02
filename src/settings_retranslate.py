@@ -87,7 +87,7 @@ def retranslate(settings):
     from dynamic_templates import text as dynamic_text
     from capture_regions import text as region_text
     from capture_memory_settings import text as memory_text
-    from settings_categories import COMPACT, DYNAMIC_COMPACT, PARAGRAPH_TEXT, fit_dynamic_flags
+    from settings_categories import COMPACT, DYNAMIC_COMPACT, fit_dynamic_flags, translate_ocr_flags
     from settings_sections import page_caption, section_text
     from engine_center import text as center_text
     from styled_dialogs import tooltip_text
@@ -120,10 +120,7 @@ def retranslate(settings):
     settings.ocr_engine_label.setToolTip(section_text(lang, 'recognition').rstrip(':： '))
     settings.capture_memory_label.setText(memory_text(lang, 'label'))
     settings.capture_memory_label.setToolTip(tooltip_text(memory_text(lang, 'hint')))
-    caption, hint = PARAGRAPH_TEXT[lang]
-    settings.ocr_join_paragraphs_checkbox.setText(caption)
-    settings.ocr_join_paragraphs_checkbox.setToolTip(tooltip_text(hint))
-    settings.ocr_join_paragraphs_checkbox.setAccessibleDescription(hint)
+    translate_ocr_flags(settings, lang)
     settings.ocr_dim_strength_label.setText(section_text(lang, 'dim_strength'))
     from text_direction import ui_directional_text
     dynamic = [ui_directional_text(value, lang) for value in DYNAMIC_COMPACT[lang]]

@@ -33,8 +33,35 @@ LANGUAGE_MODELS.update(dict.fromkeys(('ar', 'fa', 'ur', 'ps'), 'arabic'))
 LANGUAGE_MODELS.update(dict.fromkeys(('de', 'es', 'fr', 'pt', 'it', 'tr', 'id', 'nl', 'pl', 'cs', 'sk', 'hr', 'sl', 'ro', 'hu', 'da', 'fi', 'sv', 'no', 'vi', 'ms'), 'latin'))
 LANGUAGE_MODELS.update(en='en', zh='ch')
 
+# Discovery remains unchanged outside the experimental local reader.
+_BAND_READER = False
+if os.environ.get('CLICKNTRANSLATE_OCR_BANDS') == '1' and not getattr(sys, 'frozen', False):
+    try:
+        from ocr_line_config import ENABLED as _BAND_READER
+    except ImportError:
+        pass  # Standalone runtimes may omit the optional source preview.
 
-def model_roots(root_dir=''):
+_KOREAN_MODEL = ('PP-OCRv5/rec/korean_PP-OCRv5_rec_mobile.onnx', 13488748,
+                 'cd6e2ea50f6943ca7271eb8c56a877a5a90720b7047fe9c41a2e541a25773c9b')
+if sys.platform == 'win32' and os.environ.get('CLICKNTRANSLATE_MULTISCRIPT_OCR') == '1':
+    MODEL_ASSETS['korean'] = _KOREAN_MODEL
+    LANGUAGE_MODELS.update(ja='ch', ko='korean')
+
+
+def _asset(key):
+    # Local discovery only. Do not edit the manifests consumed by the builder.
+    return _KOREAN_MODEL if _BAND_READER and key == 'korean' else MODEL_ASSETS[key]
+
+
+def _languages():
+    return dict(LANGUAGE_MODELS, ja='ch', ko='korean') if _BAND_READER else LANGUAGE_MODELS
+
+
+def model_roots(root_dir='', *, managed=False):
+    if managed:
+        # Never combine models from a component generation with a developer
+        # override or a second set of assets next to the source tree.
+        return [Path(root_dir) / 'models' / 'ppocrv5'] if root_dir else []
     roots = []
     override = os.environ.get('CLICKNTRANSLATE_RAPIDOCR_MODEL_DIR')
     if override:
@@ -49,11 +76,11 @@ def model_roots(root_dir=''):
 
 
 def asset_path(key, roots):
-    filename = Path(MODEL_ASSETS[key][0]).name
+    filename = Path(_asset(key)[0]).name
     for root in roots:
         path = root / filename
         try:
-            if path.stat().st_size == MODEL_ASSETS[key][1]:
+            if path.stat().st_size == _asset(key)[1]:
                 return path
         except OSError:
             pass
@@ -73,17 +100,31 @@ def _verified(path, size, mtime_ns, expected):
 
 def verify_model(path, key):
     stat = Path(path).stat()
-    if stat.st_size != MODEL_ASSETS[key][1]:
+    if stat.st_size != _asset(key)[1]:
         raise RuntimeError(f'Incomplete RapidOCR model: {Path(path).name}')
-    return _verified(os.fspath(path), stat.st_size, stat.st_mtime_ns, MODEL_ASSETS[key][2])
+    return _verified(os.fspath(path), stat.st_size, stat.st_mtime_ns, _asset(key)[2])
 
 
-def installed_languages(root_dir=''):
-    roots = model_roots(root_dir)
+def installed_languages(root_dir='', *, runtime=...):
+    # Callers that already resolved the active generation pass its exact
+    # snapshot (including None). Never open the store in a standalone worker.
+    preview = _BAND_READER
+    if preview and runtime is ...:
+        from component_runtime import managed_runtime
+        runtime = managed_runtime('rapidocr')
+    if preview and runtime:
+        from component_runtime import source_ocr_adapter_command
+        roots = model_roots(runtime['folder'], managed=True)
+        preview = bool(source_ocr_adapter_command(runtime))
+    else:
+        roots = model_roots(root_dir)
     if not all(asset_path(key, roots) for key in ('det', 'cls')):
         return []
     available = {key for key in MODEL_ASSETS if asset_path(key, roots)}
-    return [code for code, group in LANGUAGE_MODELS.items() if group in available]
+    if preview and asset_path('korean', roots):
+        available.add('korean')
+    languages = _languages() if preview else LANGUAGE_MODELS
+    return [code for code, group in languages.items() if group in available]
 
 
 def _arabic_needs_full_detector(image):
@@ -163,17 +204,82 @@ def _confident_caption(result, width, height):
             and len(texts[0].strip()) * height * 1.5 >= width)
 
 
-def create_engine(rapid_cls, language_code='en', root_dir=''):
+def _thread_budget(group, *, respect_affinity=False):
+    """Match small Windows process masks, leaving native defaults on unrestricted CPUs."""
+    if sys.platform != 'win32':
+        return None
+    smart = respect_affinity or (os.environ.get('CLICKNTRANSLATE_SMART_OCR') == '1'
+                                 and not getattr(sys, 'frozen', False))
+    arabic = (group == 'arabic' and os.environ.get('CLICKNTRANSLATE_ARABIC_PIXEL_CHECK') == '1'
+              and os.environ.get('CLICKNTRANSLATE_ARABIC_SCREEN_CHECK') == '1')
+    if not smart and not arabic:
+        return None
+    try:
+        import ctypes
+        process, system = ctypes.c_size_t(), ctypes.c_size_t()
+        current = ctypes.c_void_p(-1)  # GetCurrentProcess pseudo-handle
+        if ctypes.windll.kernel32.GetProcessAffinityMask(
+                current, ctypes.byref(process), ctypes.byref(system)):
+            count = process.value.bit_count()
+            if smart and 1 <= count <= 4 and count < system.value.bit_count():
+                return count
+            # Preserve the measured R23 policy on tiny Arabic OCR machines.
+            if arabic and count in (1, 2):
+                return count
+    except (ImportError, AttributeError, OSError):
+        pass
+    return None
+
+
+def _accelerate_detector(detector):
+    """Use the installed detector's own normalization for all 256 byte values."""
+    if type(detector).__module__ != 'rapidocr.ch_ppocr_det.main':
+        return
+    original = detector.get_preprocess
+
+    def build():
+        op = original()
+        if type(op).__module__ != 'rapidocr.ch_ppocr_det.utils' or not hasattr(op, 'normalize'):
+            return op
+        try:
+            return optimize(op)
+        except (AttributeError, ImportError, TypeError, ValueError):
+            return op
+
+    def optimize(op):
+        import cv2
+        import numpy as np
+        plain = op.normalize
+        levels = np.arange(256, dtype=np.uint8).reshape((256, 1, 1)).repeat(3, axis=2)
+        table = np.ascontiguousarray(plain(levels), dtype=np.float32)
+        if table.shape != levels.shape or not np.isfinite(table).all():
+            return op
+
+        def normalize(pixels):
+            if pixels.dtype != np.uint8 or pixels.ndim != 3 or pixels.shape[2] != 3:
+                return plain(pixels)
+            try:
+                return cv2.LUT(pixels, table)
+            except cv2.error:
+                return plain(pixels)
+
+        op.normalize = normalize
+        return op
+
+    detector.get_preprocess = build
+
+
+def create_engine(rapid_cls, language_code='en', root_dir='', *, managed=False, thread_limit=None):
     code = str(language_code or 'en').lower().replace('_', '-').split('-')[0]
     if rapid_cls.__module__.startswith('rapidocr_onnxruntime'):
         if code not in ('en', 'zh'):
             raise RuntimeError('This legacy RapidOCR supports only English/Chinese. Update RapidOCR in Language packages.')
         return rapid_cls(text_score=.35, print_verbose=False)
     from rapidocr import EngineType, ModelType, OCRVersion
-    group = LANGUAGE_MODELS.get(code)
+    group = _languages().get(code)
     if group is None:
         raise RuntimeError(f'No installed RapidOCR recognizer for language: {code}')
-    roots = model_roots(root_dir)
+    roots = model_roots(root_dir, managed=True) if managed else model_roots(root_dir)
     paths = {}
     for key in ('det', 'cls', group):
         path = asset_path(key, roots)
@@ -185,6 +291,9 @@ def create_engine(rapid_cls, language_code='en', root_dir=''):
               # words upside down. Screen captures are upright; leave Arabic
               # glyphs untouched instead of applying this unrelated classifier.
               'Global.use_cls': group != 'arabic'}
+    threads = thread_limit if thread_limit is not None else _thread_budget(group)
+    if threads is not None:
+        params['EngineConfig.onnxruntime.intra_op_num_threads'] = threads
     for component, key, version, language in (
         ('Det', 'det', 'PP-OCRv5', 'ch'),
         ('Cls', 'cls', 'PP-OCRv4', 'ch'),
@@ -195,7 +304,9 @@ def create_engine(rapid_cls, language_code='en', root_dir=''):
                        f'{component}.ocr_version': OCRVersion(version),
                        f'{component}.lang_type': language,
                        f'{component}.model_path': paths[key]})
-    if group not in ('en', 'cyrillic') and code != 'ar':
+    fast = (code in ('ja', 'ko', 'zh', 'ru', 'ar', 'en') and sys.platform == 'win32'
+            and os.environ.get('CLICKNTRANSLATE_MULTISCRIPT_OCR') == '1')
+    if not fast and group not in ('en', 'cyrillic') and code != 'ar':
         return rapid_cls(params=params)
 
     # Arabic dots and short vowels detach from their word when a compact
@@ -240,15 +351,16 @@ def create_engine(rapid_cls, language_code='en', root_dir=''):
 
         def detect_and_crop(self, image, op_record):
             height, width = image.shape[:2]
-            if height > 192 or width < 2 * height:
+            limited = ((group in ('en', 'cyrillic') or code == 'ar') and height <= 192 and width >= 2 * height
+                       and not (code == 'ar' and _arabic_needs_full_detector(image)))
+            if not limited and not fast:
                 return super().detect_and_crop(image, op_record)
-            if code == 'ar' and _arabic_needs_full_detector(image):
-                return super().detect_and_crop(image, op_record)
-            # Upscaling a shallow selection to 736 px can split or clip letters.
-            # Share the loaded ONNX session but keep this call's scale private.
             selection = copy(self)
             selection.text_det = copy(self._load_det_model())
-            selection.text_det.limit_side_len = selection_side
+            if limited:
+                selection.text_det.limit_side_len = selection_side
+            if fast:
+                _accelerate_detector(selection.text_det)
             return rapid_cls.detect_and_crop(selection, image, op_record)
 
     return ScreenSelectionOCR(params=params)

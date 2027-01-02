@@ -88,6 +88,13 @@ def isolated_translation(monkeypatch, tmp_path):
     cache_manager.invalidate_translation_cache()
 
 
+@pytest.fixture
+def configured_libre(isolated_translation, monkeypatch):
+    """Fixtures that exercise LibreTranslate transport need an explicit server."""
+    monkeypatch.setenv('CLICKNTRANSLATE_LIBRETRANSLATE_URL', 'https://selected.invalid')
+    return isolated_translation
+
+
 @pytest.mark.parametrize('engine,raw_function', [('google', '_google_translate_chunk'), ('mymemory', '_mymemory_translate_chunk')])
 def test_document_requests_match_the_shared_plan_once(engine, raw_function, isolated_translation, monkeypatch):
     text = '  Вступление.\n\n' + ''.join(f'Это предложение номер {i}, содержащее несколько слов. ' for i in range(130)) + '\n\nКонец.  '
@@ -279,11 +286,12 @@ def test_cancellation_prevents_a_google_endpoint_retry(isolated_translation, mon
     assert get.call_count == 1
 
 
-def test_batch_documents_use_fewer_requests_and_preserve_order(isolated_translation, monkeypatch):
+def test_batch_documents_use_fewer_requests_and_preserve_order(configured_libre, monkeypatch):
     text = '\n\n'.join(f'Paragraph {i}. ' + ('some words ' * 80) for i in range(10))
     requests = []
 
-    def post(url, json, timeout):
+    def post(url, json, timeout, allow_redirects=True):
+        assert allow_redirects is False
         requests.append(json['q'])
         q = json['q']
         return SimpleNamespace(status_code=200, json=lambda: {'translatedText': q})
@@ -322,7 +330,7 @@ def test_unsupported_batch_retries_singly_on_the_same_server(isolated_translatio
 
 @pytest.mark.parametrize('status,answer', [(429, {'error': 'Slow down'}), (200, {'translatedText': ['missing item']}),
                                          (200, {'translatedText': ['One.', None]})])
-def test_failed_batch_never_shifts_results_or_caches_partial_answers(status, answer, isolated_translation, monkeypatch):
+def test_failed_batch_never_shifts_results_or_caches_partial_answers(status, answer, configured_libre, monkeypatch):
     post = mock.Mock(return_value=SimpleNamespace(status_code=status, json=lambda: answer))
     monkeypatch.setattr(translater, '_get_http_session', lambda: SimpleNamespace(post=post))
     results = list(translater.iter_translate_texts(['One.', 'Two.'], 'en', 'ru', engine='libretranslate'))
@@ -332,8 +340,8 @@ def test_failed_batch_never_shifts_results_or_caches_partial_answers(status, ans
     assert cache.get('One.', 'libretranslate') is None
 
 
-def test_cache_never_crosses_provider_or_custom_server_boundaries(isolated_translation, monkeypatch):
-    cache_manager.save_cached_translation(str(isolated_translation), 'Hello', 'en', 'ru', 'Legacy unscoped result')
+def test_cache_never_crosses_provider_or_custom_server_boundaries(configured_libre, monkeypatch):
+    cache_manager.save_cached_translation(str(configured_libre), 'Hello', 'en', 'ru', 'Legacy unscoped result')
     cache = translater._TranslationCache('en', 'ru')
     assert cache.get('Hello', 'google') is None
     cache.save('Hello', 'From server A', 'libretranslate')
@@ -344,7 +352,7 @@ def test_cache_never_crosses_provider_or_custom_server_boundaries(isolated_trans
     assert new_operation.get('Hello', 'libretranslate') is None
 
 
-def test_rate_limit_stops_remaining_batches_but_keeps_cached_results(isolated_translation, monkeypatch):
+def test_rate_limit_stops_remaining_batches_but_keeps_cached_results(configured_libre, monkeypatch):
     post = mock.Mock(return_value=SimpleNamespace(status_code=429, json=lambda: {'error': 'Slow down'}))
     monkeypatch.setattr(translater, '_get_http_session', lambda: SimpleNamespace(post=post))
     cache = translater._TranslationCache('en', 'ru')
@@ -356,11 +364,12 @@ def test_rate_limit_stops_remaining_batches_but_keeps_cached_results(isolated_tr
     assert all(error for index, _, error in results if index != 8)
 
 
-def test_cancel_after_batch_retains_every_received_piece_for_resume(isolated_translation, monkeypatch):
+def test_cancel_after_batch_retains_every_received_piece_for_resume(configured_libre, monkeypatch):
     cancel = threading.Event()
     calls = []
 
-    def post(url, json, timeout):
+    def post(url, json, timeout, allow_redirects=True):
+        assert allow_redirects is False
         calls.append(json['q'])
         cancel.set()
         return SimpleNamespace(status_code=200, json=lambda: {'translatedText': json['q']})
@@ -375,10 +384,10 @@ def test_cancel_after_batch_retains_every_received_piece_for_resume(isolated_tra
     assert len(calls) == 1
     cache = translater._TranslationCache('en', 'ru')
     assert all(cache.get(text, 'libretranslate') == text for text in texts[:4])
-    assert not cache_manager._load_translation_cache(str(isolated_translation))
+    assert not cache_manager._load_translation_cache(str(configured_libre))
 
 
-def test_batch_failure_preserves_cached_parts_without_switching_provider(isolated_translation, monkeypatch):
+def test_batch_failure_preserves_cached_parts_without_switching_provider(configured_libre, monkeypatch):
     monkeypatch.setattr(translater, '_libretranslate_batch', mock.Mock(side_effect=RuntimeError('Server down')))
     monkeypatch.setattr(translater, '_try_argos_translate', mock.Mock(side_effect=RuntimeError('Runtime missing')))
     cache = translater._TranslationCache('en', 'ru')

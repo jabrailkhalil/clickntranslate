@@ -810,10 +810,16 @@ def _log_ocr_exception(context, error):
     else:
         logging.error("%s: %s", context, type(error).__name__)
 
+_RANK_ATTACHED_MARKS = ContextVar('selection_mark_scoring', default=False)
+
+
 def _score_recognized_text(text):
     text = str(text or "").strip()
     if not text:
         return float("-inf")
+    if _BAND_READER and _RANK_ATTACHED_MARKS.get():
+        from ocr_line_marks import ranking_view
+        text = ranking_view(text)
     useful_punctuation = set(".,:;!?/\\-_()[]{}@#%&+=<>$€£¥'\"|")
     alnum = sum(1 for ch in text if ch.isalnum())
     alpha = sum(1 for ch in text if ch.isalpha())
@@ -1102,7 +1108,22 @@ def _tesseract_psm_order(width, height):
     return psm_order
 
 
+from smart_ocr_config import enabled as _smart_preference
+
+
+def _smart_ocr_enabled():
+    return _smart_preference(_SMART_OCR)
+
+
 _TESSERACT_REQUEST = ContextVar('tesseract_request', default=(None, None, None))
+_SCREEN_READER = sys.platform == 'win32' and os.environ.get('CLICKNTRANSLATE_MULTISCRIPT_OCR') == '1'
+_SMART_OCR = (sys.platform in ('win32', 'darwin') and not getattr(sys, 'frozen', False)
+              and os.environ.get('CLICKNTRANSLATE_SMART_OCR') == '1')
+_BAND_READER = False
+if os.environ.get('CLICKNTRANSLATE_OCR_BANDS') == '1':
+    from ocr_line_config import ENABLED as _BAND_READER
+_SCREEN_LANGUAGES = frozenset(('ar', 'ru', 'en', 'zh', 'ja', 'ko'))
+_ARABIC_SCREEN_CHECK = sys.platform == 'win32' and os.environ.get('CLICKNTRANSLATE_ARABIC_SCREEN_CHECK') == '1'
 
 
 @contextmanager
@@ -1218,14 +1239,18 @@ def _system_tesseract_positions(pytesseract, image, language, **options):
 
 
 def _run_tesseract_ocr_image_with_cmd(pil_image, tess_cmd, tess_lang, context, session_id,
-                                      cancel_check=None, join_paragraphs=False, *, data_dir=None):
+                                      cancel_check=None, join_paragraphs=False, *, data_dir=None,
+                                      single_word=False, page_six=None, psm_pages=None):
     from component_runtime import tesseract_lease
     with tesseract_lease(tess_cmd), _tesseract_model_scope(data_dir, tess_cmd, cancel_check):
         return _run_tesseract_ocr_image_leased(pil_image, tess_cmd, tess_lang, context, session_id,
-                                             cancel_check, join_paragraphs)
+                                             cancel_check, join_paragraphs, single_word=single_word,
+                                             page_six=page_six, psm_pages=psm_pages)
 
 
-def _run_tesseract_ocr_image_leased(pil_image, tess_cmd, tess_lang, context, session_id, cancel_check=None, join_paragraphs=False):
+def _run_tesseract_ocr_image_leased(pil_image, tess_cmd, tess_lang, context, session_id,
+                                   cancel_check=None, join_paragraphs=False, *, single_word=False,
+                                   page_six=None, psm_pages=None):
     from component_runtime import tesseract_generation, recognize_tesseract, tesseract_row_options
     generation = tesseract_generation(tess_cmd)
     options = {'cancel_check': cancel_check} if cancel_check is not None else {}
@@ -1243,7 +1268,7 @@ def _run_tesseract_ocr_image_leased(pil_image, tess_cmd, tess_lang, context, ses
 
     best_text = ""
     best_score = float("-inf")
-    for psm in _tesseract_psm_order(width, height):
+    for psm in ((8,) if single_word else _tesseract_psm_order(width, height)):
         if cancel_check and cancel_check():
             logging.info(f"[OCR:{session_id}] Tesseract interrupted before psm={psm}; context={context}")
             return ""
@@ -1252,12 +1277,18 @@ def _run_tesseract_ocr_image_leased(pil_image, tess_cmd, tess_lang, context, ses
             started = time.perf_counter()
             if join_paragraphs:
                 from ocr_paragraphs import tesseract_items
-                if generation:
+                if psm_pages is not None and psm in psm_pages:
+                    data = psm_pages[psm]
+                elif psm == 6 and page_six is not None:
+                    data = page_six
+                elif generation:
                     data = recognize_tesseract(pil_image, tess_cmd, generation[1] / 'runtime/tessdata',
                                                tess_lang, psm, positions=True, **options)
                 else:
                     data = _system_tesseract_positions(pytesseract, pil_image, tess_lang, config=tess_config)
                 text = ocr_text_from_items(tesseract_items(data), join_paragraphs=True)
+                if psm_pages is not None:
+                    psm_pages[psm] = data
             else:
                 text = (recognize_tesseract(pil_image, tess_cmd, generation[1] / 'runtime/tessdata', tess_lang, psm, **options)
                         if generation else pytesseract.image_to_string(pil_image, lang=tess_lang, config=tess_config))
@@ -1285,6 +1316,93 @@ def _run_tesseract_ocr_image_leased(pil_image, tess_cmd, tess_lang, context, ses
         )
     return best_text
 
+def _tesseract_word_pages(variants, command, directory, cancel):
+    """Reuse just mode 6. The ordinary pass and tie-breaking order stays intact."""
+    if len(variants) != 3 or (cancel and cancel()):
+        return None
+    try:
+        from component_runtime import tesseract_generation, tesseract_lease, recognize_tesseract_batch
+        if not tesseract_generation(command):
+            return None
+        with tesseract_lease(command), _tesseract_model_scope(directory, command, cancel):
+            pages = recognize_tesseract_batch(
+                [image for _, image in variants], command, directory, 'ara', 6, cancel_check=cancel)
+            return pages if len(pages) == len(variants) else None
+    except Exception as exc:
+        logging.debug("Tesseract will use separate reads (%s)", type(exc).__name__)
+        return None
+
+
+def _batch_area_enabled(mode, diagnostics, language, image):
+    """Reuse the managed CLI across variants without changing the OCR hypotheses."""
+    if (sys.platform != "win32" or mode != "translate" or diagnostics or
+            os.environ.get("CLICKNTRANSLATE_OCR_BANDS", "") or
+            _SCREEN_READER or _ARABIC_SCREEN_CHECK or
+            os.environ.get("CLICKNTRANSLATE_ARABIC_PIXEL_CHECK") == "1"):
+        return False
+    if not (0 < image.width <= 800 and 0 < image.height <= 220):
+        return False
+    from ocr_line_mode import SUPPORTED
+    return language in SUPPORTED
+
+
+def _tesseract_screen_pages(variants, command, directory, cancel, screen_line,
+                             *, language='ara', features=None):
+    """Batch shared modes while keeping the ordinary per-variant scoring order."""
+    if not variants or (cancel and cancel()):
+        return None, None, None
+    try:
+        from component_runtime import tesseract_generation, tesseract_lease, recognize_tesseract_batch
+        if not tesseract_generation(command):
+            return None, None, None
+        groups = {}
+        pages = [{} for _ in variants]
+        for index, (_, image) in enumerate(variants):
+            for psm in _tesseract_psm_order(image.width, image.height):
+                groups.setdefault(psm, []).append(index)
+        line_page = None
+        with tesseract_lease(command), _tesseract_model_scope(directory, command, cancel):
+            if (language in ('eng', 'rus') and screen_line is None and features is None
+                    and (_smart_ocr_enabled() or os.environ.get('CLICKNTRANSLATE_TESSERACT_GROUPED') == '1')):
+                try:
+                    from smart_ocr_tesseract import grouped
+                    combined = grouped(variants, command, directory, language, _tesseract_psm_order, cancel)
+                    if combined is not None:
+                        return combined, None, None
+                except Exception as error:
+                    logging.debug("Using ordinary Tesseract batches (%s)", type(error).__name__)
+            for psm in sorted(groups):
+                if cancel and cancel():
+                    return None, None, None
+                indices = groups[psm]
+                images = [variants[i][1] for i in indices]
+                extra = psm == 6 and screen_line is not None
+                if extra:
+                    images.append(screen_line)
+                probe = psm == 6 and features is not None
+                if probe:
+                    from screen_reader import tess_views
+                    images.extend(tess_views(features))
+                if len(images) < 2:
+                    continue  # The ordinary pass will collect this individual result.
+                data = recognize_tesseract_batch(images, command, directory, language, psm, cancel_check=cancel)
+                if len(data) != len(images) or not all(isinstance(d, dict) and 'text' in d for d in data):
+                    raise ValueError('incomplete Tesseract batch')
+                for i, page in zip(indices, data):
+                    pages[i][psm] = page
+                if extra:
+                    line_page = data[len(indices)]
+                if probe:
+                    from screen_reader import TESS_LANG, tess_consensus
+                    fast = tess_consensus(data[:len(indices)] + data[-2:], TESS_LANG[language], features)
+                    if fast:
+                        return None, None, fast
+        return pages, line_page, None
+    except Exception as exc:
+        logging.debug("Tesseract will use separate reads (%s)", type(exc).__name__)
+        return None, None, None
+
+
 def _recognize_tesseract_variants_with_cmd(
     pil_variants,
     tess_cmd,
@@ -1294,6 +1412,7 @@ def _recognize_tesseract_variants_with_cmd(
     status_callback=None,
     cancel_check=None,
     join_paragraphs=False,
+    *, batch_word=False, screen_line=None, screen_worker=None, batch_area=False,
 ):
     if cancel_check and cancel_check():
         return ""
@@ -1315,7 +1434,23 @@ def _recognize_tesseract_variants_with_cmd(
     best_text = ""
     best_score = float("-inf")
     best_label = ""
-    for label, pil_image in pil_variants or []:
+    pages = None
+    grouped = line_page = None
+    if screen_worker is not None or (batch_word and join_paragraphs and tess_lang == 'ara' and _ARABIC_SCREEN_CHECK):
+        grouped, line_page, fast = _tesseract_screen_pages(
+            pil_variants, tess_cmd, data_dir, cancel_check, screen_line,
+            language=tess_lang, features=getattr(screen_worker, 'line_features', None))
+        if fast and not (cancel_check and cancel_check()):
+            screen_worker.screen_route = 'line'
+            return fast
+    elif batch_area and join_paragraphs and context == 'primary':
+        # Reuse the same TSV pages and the same scoring order. A bad or
+        # missing page makes the batch helper yield to separate calls.
+        grouped, _, _ = _tesseract_screen_pages(
+            pil_variants, tess_cmd, data_dir, cancel_check, None, language=tess_lang)
+    elif batch_word and join_paragraphs and tess_lang == 'ara':
+        pages = _tesseract_word_pages(pil_variants, tess_cmd, data_dir, cancel_check)
+    for index, (label, pil_image) in enumerate(pil_variants or []):
         if cancel_check and cancel_check():
             logging.info(f"[OCR:{session_id}] Tesseract interrupted before variant={label}; context={context}")
             return ""
@@ -1328,6 +1463,8 @@ def _recognize_tesseract_variants_with_cmd(
             cancel_check=cancel_check,
             join_paragraphs=join_paragraphs,
             data_dir=data_dir,
+            **({"page_six": pages[index]} if pages is not None else {}),
+            **({"psm_pages": grouped[index]} if grouped is not None else {}),
         )
         if cancel_check and cancel_check():
             return ""
@@ -1346,6 +1483,20 @@ def _recognize_tesseract_variants_with_cmd(
             f"[OCR:{session_id}] Tesseract selected variant={best_label}; "
             f"score={best_score:.1f}, preview={_text_preview(best_text)}"
         )
+    if line_page is not None:
+        if cancel_check and cancel_check():
+            return ""
+        try:
+            from arabic_screen import choose_tesseract
+            options = {(label, psm): data for (label, _), results in zip(pil_variants, grouped)
+                       for psm, data in results.items()}
+            selected = choose_tesseract(best_text, line_page, options)
+            if isinstance(selected, str) and selected.strip():
+                best_text = selected
+        except Exception as exc:
+            logging.debug("Tesseract screen check unavailable (%s)", type(exc).__name__)
+        if cancel_check and cancel_check():
+            return ""
     return best_text
 
 
@@ -1407,7 +1558,7 @@ def _native_ocr_worker_command():
 
 
 def _call_native_ocr_worker(request, pil_variants=None, timeout=1800, *, cancel_check=None,
-                            resident_only=False):
+                            resident_only=False, reuse_only=False):
     from contextlib import nullcontext
     from component_runtime import managed_runtime, worker_environment, source_ocr_adapter_command
     from component_catalog import component_store_path
@@ -1415,7 +1566,26 @@ def _call_native_ocr_worker(request, pil_variants=None, timeout=1800, *, cancel_
     from native_worker_client import OCR_CLIENT, check_cancel, WorkerBusy
     check_cancel(cancel_check)
     runtime = managed_runtime(request.get('engine'))
+    smart_line = bool(request.get('smart_line'))
+    if smart_line:
+        expected = str(runtime['folder']) if runtime else _rapidocr_unmanaged_root()
+        if (request.get('root_dir') != expected or request.get('component_models_only') is not bool(runtime)
+                or request.get('allow_download') is not False):
+            raise RuntimeError('The local OCR generation changed during recognition.')
     current_adapter = source_ocr_adapter_command(runtime) if runtime else None
+    if (runtime and not current_adapter and _smart_ocr_enabled() and getattr(sys, 'frozen', False)
+            and request.get('action') in ('prepare', 'recognize') and request.get('engine') == 'rapidocr'
+            and request.get('language_code') in ('en', 'ru', 'ar') and not request.get('band_version')
+            and not os.environ.get('CLICKNTRANSLATE_RAPIDOCR_MODEL_DIR')):
+        from component_runtime import smart_ocr_adapter_command
+        from rapidocr_models import LANGUAGE_MODELS, asset_path, model_roots
+        keys = ('det', 'cls', LANGUAGE_MODELS[request['language_code']])
+        roots = model_roots(str(runtime['folder']), managed=True)
+        if all(asset_path(k, roots) for k in keys):
+            current_adapter = smart_ocr_adapter_command(runtime)
+    if (runtime and not current_adapter and
+            (request.get('band_version') or smart_line or (reuse_only and request.get('arabic_word')))):
+        raise RuntimeError('The installed OCR adapter cannot accept line crops.')
     command = (current_adapter or runtime['command']) if runtime else _native_ocr_worker_command()
     if not command:
         raise RuntimeError("Native OCR worker is missing from this build.")
@@ -1426,13 +1596,40 @@ def _call_native_ocr_worker(request, pil_variants=None, timeout=1800, *, cancel_
         for index, (label, image) in enumerate(pil_variants or []):
             check_cancel(cancel_check)
             image_path = os.path.join(temp_dir, f"image-{index + 1}.png")
-            image.save(image_path, format="PNG")
+            if (_SCREEN_READER or request.get("band_version") or _smart_ocr_enabled()) and request.get("engine") == "rapidocr":
+                image.save(image_path, format="PNG", compress_level=1)
+            else:
+                image.save(image_path, format="PNG")
             images.append({"label": str(label), "path": image_path})
         payload = dict(request)
+        # Ask our own worker to respect an already restricted Windows CPU set.
+        # Neither the process affinity nor the legacy benchmark flags change.
+        if (sys.platform == 'win32' and request.get('engine') == 'rapidocr'
+                and (runtime is None or current_adapter) and _smart_ocr_enabled()
+                and request.get('language_code') in ('en', 'ru', 'ar')):
+            payload['respect_affinity'] = True
+        preview = _BAND_READER and request.get('engine') == 'rapidocr'
+        if smart_line and not runtime:
+            payload['bundled_line'] = True
         if runtime:
+            if current_adapter and (preview or getattr(sys, 'frozen', False)):
+                payload['component_models_only'] = True
+            elif (_smart_ocr_enabled() and current_adapter and request.get('engine') == 'rapidocr'
+                  and request.get('language_code') in ('en', 'ru')
+                  and not os.environ.get('CLICKNTRANSLATE_RAPIDOCR_MODEL_DIR')):
+                # Reuse the same resident model across a line attempt and a
+                # normal read, only if the full set is installed in this bundle.
+                from rapidocr_models import LANGUAGE_MODELS, asset_path, model_roots
+                roots = model_roots(str(runtime['folder']), managed=True)
+                keys = ('det', 'cls', LANGUAGE_MODELS[request['language_code']])
+                if all(asset_path(k, roots) for k in keys):
+                    payload['component_models_only'] = True
             payload['root_dir'] = str(runtime['folder'])
             payload['work_dir'] = temp_dir
             payload['allow_download'] = False
+        elif preview and request.get('action') == 'prepare':
+            # The selected generation may have been removed since inventory.
+            payload['root_dir'] = _rapidocr_unmanaged_root()
         payload["images"] = images
         request_path = os.path.join(temp_dir, "request.json")
         with open(request_path, "w", encoding="utf-8") as request_file:
@@ -1460,13 +1657,25 @@ def _call_native_ocr_worker(request, pil_variants=None, timeout=1800, *, cancel_
                     persistent = json.load(source).get('ocr_worker_protocol') == 2
             except (OSError, ValueError):
                 persistent = False
+
+        def child_environment(*, resident):
+            # Preserve the normal launch contract. Only a local preview can
+            # inherit its model override, including after a busy-worker retry.
+            local = runtime is None and (preview or not resident)
+            env = worker_environment(managed=False) if local else worker_environment()
+            if preview and runtime and not current_adapter:
+                env.pop('CLICKNTRANSLATE_OCR_BANDS', None)
+            return env
+
         with lease:
             if persistent:
-                environment = worker_environment()
+                environment = child_environment(resident=True)
                 if runtime:
                     environment['CLICKNTRANSLATE_OCR_LEASE'] = str(store.root / 'leases' / (generation + '.lock'))
                 identity = (tuple(command), generation, payload.get('engine'), payload.get('root_dir'),
                             payload.get('language_code'), tuple(payload.get('language_codes') or []))
+                if preview and runtime is None:
+                    identity += (environment.get('CLICKNTRANSLATE_RAPIDOCR_MODEL_DIR'),)
                 from worker_lease import WorkerIsolationUnavailable
                 def retire_generation():
                     if store is not None and (store.root / 'gc-pending').exists():
@@ -1479,7 +1688,8 @@ def _call_native_ocr_worker(request, pil_variants=None, timeout=1800, *, cancel_
                                                   engine=payload.get('engine'),
                                                   prepare_only=payload.get('action') == 'prepare',
                                                   background=payload.get('action') == 'prepare',
-                                                  on_exit=retire_generation)
+                                                  on_exit=retire_generation,
+                                                  **({'reuse_only': True} if reuse_only else {}))
                 except (WorkerIsolationUnavailable, WorkerBusy):
                     # Restricted Windows job hosts retain the established
                     # one-shot process contract, without weakening ownership.
@@ -1488,6 +1698,8 @@ def _call_native_ocr_worker(request, pil_variants=None, timeout=1800, *, cancel_
                     if response.get('error'):
                         raise RuntimeError(str(response['error']))
                     return response
+            if reuse_only or smart_line:
+                raise WorkerBusy('Optional reader cannot reuse a resident model')
             if resident_only:
                 # A one-shot warmup would immediately discard the model and
                 # waste CPU. Older immutable adapters keep normal OCR behavior.
@@ -1499,7 +1711,7 @@ def _call_native_ocr_worker(request, pil_variants=None, timeout=1800, *, cancel_
                 runner = run_cancellable
                 options['check_cancel'] = lambda: check_cancel(cancel_check)
             command, environment = platform_support.owned_worker_command(
-                command, worker_environment(managed=runtime is not None))
+                command, child_environment(resident=False))
             completed = runner(
                 [*command, request_path],
                 capture_output=True,
@@ -1528,6 +1740,22 @@ def _call_native_ocr_worker(request, pil_variants=None, timeout=1800, *, cancel_
         shutil.rmtree(temp_dir, ignore_errors=True)
 
 
+def _rapidocr_model_inventory():
+    from component_runtime import managed_runtime
+    from rapidocr_models import installed_languages
+    runtime = managed_runtime('rapidocr')
+    root = str(runtime['folder']) if runtime else _rapidocr_unmanaged_root()
+    if _BAND_READER and runtime:
+        # The private interpreter cannot borrow a package from the host.
+        paths = _rapidocr_local_candidate_paths(root)
+        if not _python_package_file_present(paths, ('rapidocr',)):
+            legacy = _python_package_file_present(paths, ('rapidocr_onnxruntime',))
+            return root, runtime, ['en', 'zh'] if legacy else []
+    languages = (installed_languages(root, runtime=runtime) if _BAND_READER
+                 else installed_languages(root))
+    return root, runtime, languages
+
+
 def prepare_selected_ocr(engine, language, *, cancel_check=None):
     """Prepare only a selected, installed resident model, without screen I/O."""
     if str(engine).lower() != 'rapidocr':
@@ -1537,15 +1765,17 @@ def prepare_selected_ocr(engine, language, *, cancel_check=None):
     check_cancel(cancel_check)
     if memory_pressure_high():
         return False
-    from component_runtime import managed_runtime
-    from rapidocr_models import installed_languages
-    runtime = managed_runtime('rapidocr')
-    root = str(runtime['folder']) if runtime else _rapidocr_local_root()
+    root, runtime, languages = _rapidocr_model_inventory()
+    if _BAND_READER and not runtime and not _python_package_file_present(
+        _rapidocr_local_candidate_paths(root) + list(sys.path), ('rapidocr',)
+    ):
+        return False
     language = str(language or 'en').lower().replace('_', '-').split('-')[0]
-    if language not in installed_languages(root):
+    if language not in languages:
         return False
     response = _call_native_ocr_worker(
-        {'action': 'prepare', 'engine': 'rapidocr', 'root_dir': root,
+        {'action': 'prepare', 'engine': 'rapidocr',
+         'root_dir': root,
          'language_code': language, 'allow_download': False},
         cancel_check=cancel_check, resident_only=True)
     return bool(response.get('prepared'))
@@ -1581,11 +1811,15 @@ def _recognize_with_native_ocr_worker(
     status_callback=None,
     join_paragraphs=False,
     cancel_check=None,
+    review_boxes=False,
 ):
     if status_callback:
         engine_name = "RapidOCR" if engine == "rapidocr" else "EasyOCR" if engine == "easyocr" else engine
         status_callback(f"Starting {engine_name}…")
-    root_dir = _rapidocr_local_root() if engine == "rapidocr" else _easyocr_local_root()
+    if engine == 'rapidocr':
+        root_dir = _rapidocr_unmanaged_root() if _BAND_READER else _rapidocr_local_root()
+    else:
+        root_dir = _easyocr_local_root()
     language_codes = easyocr_language_codes(language_code) if engine == "easyocr" else []
     response = _call_native_ocr_worker(
         {
@@ -1594,6 +1828,10 @@ def _recognize_with_native_ocr_worker(
             "root_dir": root_dir,
             "language_codes": language_codes,
             "language_code": language_code,
+            **({"compact_page": True} if (_SCREEN_READER and join_paragraphs and context == "primary"
+                                 and engine == "rapidocr" and language_code in ("ja", "zh")
+                                 and pil_variants and pil_variants[0][1].height <= 130
+                                 and pil_variants[0][1].width <= 1300) else {}),
             # Recognition must never trigger a model download. Optional OCR
             # packages are prepared explicitly from Settings > Language packages.
             "allow_download": False,
@@ -1644,15 +1882,32 @@ def _recognize_with_native_ocr_worker(
         context=f"{engine} OCR worker",
     )
     if selected is not None:
-        return selected.text, ""
+        text = selected.text
+        if (review_boxes and _smart_ocr_enabled() and engine == "rapidocr" and context == "primary"
+                and language_code == "ar" and join_paragraphs and 0 < len(text) <= 120
+                and cancel_check and not cancel_check()):
+            try:
+                from smart_ocr_real import inspect_real
+                # Worker coordinates refer to the padded raw variant, not the
+                # original capture. Never reuse coordinates across requests.
+                raw = next((im for label, im in pil_variants if label == "raw"), None)
+                checked = inspect_real(response.get("results"), text, cancel_check, image=raw)
+                if (checked and checked != text and not cancel_check()
+                        and [c for c in checked if c.isdecimal()] == [c for c in text if c.isdecimal()]):
+                    text = checked
+            except Exception as exc:
+                logging.debug("Arabic geometry check unavailable (%s)", type(exc).__name__)
+        return text, ""
     return "", selector_reason or best_reason
 
 
 def _rapidocr_local_root():
     from component_runtime import managed_runtime
     runtime = managed_runtime()
-    if runtime:
-        return str(runtime['folder'])
+    return str(runtime['folder']) if runtime else _rapidocr_unmanaged_root()
+
+
+def _rapidocr_unmanaged_root():
     return (
         os.environ.get("CLICKNTRANSLATE_RAPIDOCR_DIR")
         or os.path.join(get_portable_dir(), "ocr", "rapidocr")
@@ -1745,10 +2000,19 @@ def reset_rapidocr_runtime_cache(clear_modules=False):
                 sys.modules.pop(module_name, None)
 
 
+def _isolated_rapidocr_enabled():
+    # A cold ONNX Runtime import in a Windows Qt process can terminate the
+    # interpreter before Python can recover. Use our existing, lazy worker
+    # for source runs too. Other readers retain their own dispatch policy.
+    if platform_support.IS_WINDOWS and not getattr(sys, 'frozen', False):
+        return True
+    return _native_ocr_worker_enabled()
+
+
 @_serialized_native_ocr_runtime
 def rapidocr_importable():
     global _RAPID_OCR_IMPORT_ERROR
-    if _native_ocr_worker_enabled():
+    if _isolated_rapidocr_enabled():
         available, error = _probe_native_ocr_worker("rapidocr", _rapidocr_local_root())
         _RAPID_OCR_IMPORT_ERROR = None if available else error
         return available, error
@@ -1806,7 +2070,7 @@ def _get_rapidocr_engine(language_code='en'):
 
 
 def rapidocr_available():
-    if _native_ocr_worker_enabled():
+    if _isolated_rapidocr_enabled():
         available, _error = _probe_native_ocr_worker(
             "rapidocr", _rapidocr_local_root(), initialize=True
         )
@@ -1817,11 +2081,8 @@ def rapidocr_available():
 def rapidocr_status():
     # A package/status page is not a recognition request. Inspect installed
     # assets here; explicit installation validation and actual OCR load models.
-    from component_runtime import managed_runtime
-    from rapidocr_models import installed_languages
-    managed = managed_runtime('rapidocr')
-    root = str(managed['folder']) if managed else _rapidocr_local_root()
-    available = bool(installed_languages(root))
+    root, managed, languages = _rapidocr_model_inventory()
+    available = bool(languages)
     if available and not managed and not _native_ocr_worker_path():
         from importlib.machinery import PathFinder
         paths = [*sys.path, *_rapidocr_local_candidate_paths(root)]
@@ -1830,11 +2091,13 @@ def rapidocr_status():
     return available, "" if available else "RapidOCR runtime or models are not installed"
 
 
-def _recognize_rapidocr_variants(pil_variants, context, session_id, cancel_check=None, join_paragraphs=False, language_code='en'):
-    if _native_ocr_worker_enabled():
+def _recognize_rapidocr_variants(pil_variants, context, session_id, cancel_check=None,
+                                 join_paragraphs=False, language_code='en', review_boxes=False):
+    if _isolated_rapidocr_enabled():
         try:
             return _recognize_with_native_ocr_worker(
                 "rapidocr", pil_variants, context, session_id,
+                **({"review_boxes": True} if review_boxes else {}),
                 join_paragraphs=join_paragraphs,
                 language_code=language_code,
                 cancel_check=cancel_check,
@@ -1855,11 +2118,16 @@ def _recognize_rapidocr_variants(pil_variants, context, session_id, cancel_check
         try:
             image = pil_image.convert("RGB") if getattr(pil_image, "mode", "") != "RGB" else pil_image
             started = time.perf_counter()
-            output = engine(image)
-            if cancel_check and cancel_check():
-                logging.info(f"[OCR:{session_id}] RapidOCR interrupted after variant={label}; context={context}")
-                break
-            items = _parse_rapidocr_output(output, image=image, engine=engine, language_code=language_code)
+            items = None
+            if label == 'game' and context == 'game-continuous' and language_code == 'en':
+                from game_counter import read_game_counter
+                items = read_game_counter(engine, image)
+            if items is None:
+                output = engine(image)
+                if cancel_check and cancel_check():
+                    logging.info(f"[OCR:{session_id}] RapidOCR interrupted after variant={label}; context={context}")
+                    break
+                items = _parse_rapidocr_output(output, image=image, engine=engine, language_code=language_code)
             elapsed_ms = (time.perf_counter() - started) * 1000.0
             text = ocr_text_from_items(items, join_paragraphs=join_paragraphs)
             confidences = [item[2] for item in items if item[2] > 0]
@@ -2383,8 +2651,13 @@ def _easyocr_installed_language_codes():
 
 def _rapidocr_installed_language_codes():
     from rapidocr_models import installed_languages
-    root = _rapidocr_local_root()
-    modern = installed_languages(root)
+    if _BAND_READER:
+        root, managed, modern = _rapidocr_model_inventory()
+        if managed:
+            return [code for code in modern if code in APP_LANGUAGE_CODES]
+    else:
+        root = _rapidocr_local_root()
+        modern = installed_languages(root)
     backend_present = _python_package_file_present(
         _rapidocr_local_candidate_paths(root) + list(sys.path), ('rapidocr',))
     bundled = getattr(sys, 'frozen', False) and os.path.isfile(_native_ocr_worker_path())
@@ -3097,6 +3370,8 @@ def _language_script_group(language_code):
         return "japanese"
     if code == "ko":
         return "korean"
+    if code == "fa" and _BAND_READER and _RANK_ATTACHED_MARKS.get():
+        return "arabic"
     if code == "ar":
         return "arabic"
     if code == "hi":
@@ -3168,6 +3443,9 @@ def _script_match_score(text, language_code):
 
 def _score_ocr_text_for_language(text, language_code):
     text = str(text or "").strip()
+    if _BAND_READER and _RANK_ATTACHED_MARKS.get():
+        from ocr_line_marks import ranking_view
+        text = ranking_view(text)
     if not text:
         return float("-inf")
 
@@ -3223,6 +3501,9 @@ def _score_ocr_text_for_language(text, language_code):
 
 def _auto_ocr_rejection_reason(text, score):
     text = str(text or "").strip()
+    if _BAND_READER and _RANK_ATTACHED_MARKS.get():
+        from ocr_line_marks import ranking_view
+        text = ranking_view(text)
     if not text:
         return "empty"
 
@@ -3566,6 +3847,112 @@ def _recognize_with_windows_auto(attempts_or_bitmap, cancel_check=None, session_
         asyncio.set_event_loop(None)
 
 
+def _band_capture(mode, diagnostics):
+    return (_BAND_READER and mode == 'translate' and not diagnostics
+            and get_cached_ocr_config().get('ocr_join_paragraphs', True) is True)
+
+
+def _uniform_band(worker):
+    """No glyphs can be distinguished if every original pixel is identical."""
+    if not _BAND_READER or not getattr(worker, 'join_paragraphs', False):
+        return False
+    image = getattr(worker, 'band_image', None)
+    if image is None:
+        return False
+    from PIL import Image
+    if not isinstance(image, Image.Image) or image.mode not in ('L', 'RGB', 'RGBA'):
+        return False
+    if not 0 < image.width <= 1200 or not 0 < image.height <= 220 or 'transparency' in image.info:
+        return False
+    try:
+        ranges = image.getextrema()
+    except (ValueError, OSError):
+        return False
+    if image.mode == 'L':
+        return ranges is not None and ranges[0] == ranges[1]
+    if image.mode == 'RGBA' and ranges[3] != (255, 255):
+        return False
+    return all(low == high for low, high in ranges)
+
+
+def _eligible_band(worker, image, *, multiple=False):
+    if (not _BAND_READER or image is None or worker._is_cancelled()
+            or not getattr(worker, 'join_paragraphs', False)):
+        return False
+    from ocr_line_geometry import bands, is_line
+    from ocr_line_mode import SUPPORTED
+    if worker.language_code not in SUPPORTED:
+        return False
+    return bands(image) if multiple else is_line(image)
+
+
+def _finish_windows_views(attempts, image, session_id, cancelled):
+    """Build the normal attempts only after the two small views disagree."""
+    for label, frame in _area_variants(image, session_id):
+        if cancelled():
+            break
+        plane = frame.convert('L') if frame.mode != 'L' else frame
+        raw = plane.tobytes()
+        gray = QtGui.QImage(raw, plane.width, plane.height, plane.width,
+                            QtGui.QImage.Format_Grayscale8).copy()
+        gray = _limit_qimage_for_windows_ocr(gray, session_id, label)
+        bitmap = qimage_to_softwarebitmap(gray)
+        if bitmap is not None:
+            attempts.append((label, bitmap))
+
+
+def _try_windows_band(worker, engine, loop):
+    image = getattr(worker, 'band_image', None)
+    if worker.language_code not in ('en', 'ru') or not _eligible_band(worker, image):
+        return None
+    from ocr_line_windows import consistent_case, views
+    readings = []
+    for frame in views(image, worker.language_code):
+        if worker._is_cancelled():
+            return None
+        raw = frame.tobytes()
+        gray = QtGui.QImage(raw, frame.width, frame.height, frame.width,
+                            QtGui.QImage.Format_Grayscale8).copy()
+        bitmap = qimage_to_softwarebitmap(gray)
+        if bitmap is None:
+            return None
+        try:
+            result = loop.run_until_complete(run_ocr_with_engine(bitmap, engine))
+            if worker._is_cancelled() or result is None:
+                return None
+            value = worker._extract_result_text(result, join_paragraphs=True)
+            # A second scale can make the same punctuation or mixed-script
+            # mistake. Defer those inputs to full area recognition.
+            pattern = r'[А-Яа-яЁё ]+' if worker.language_code == 'ru' else r'[A-Za-z ]+'
+            if not value or not re.fullmatch(pattern, value) or not consistent_case(value):
+                return None
+            readings.append(value)
+        finally:
+            close = getattr(bitmap, 'close', None)
+            if close:
+                close()
+    if len(readings) == 2 and readings[0] == readings[1]:
+        return readings[0]
+    return None
+
+
+def _can_skip_windows_binary(language, attempts, readings, best_text, *, join_paragraphs):
+    """Only skip the fourth area pass after two different preparations agree."""
+    if join_paragraphs or language not in ("ru", "en") or len(readings) != 3:
+        return False
+    if tuple(label for label, _ in attempts) != ("raw", "raw", "enhanced", "binary"):
+        return False
+    # The first raw frame can be empty. A conflicting reading, including
+    # case or punctuation, warrants the normal tie-breaking pass.
+    raw, normalized, enhanced = readings
+    if not 4 <= len(normalized) <= 64 or normalized != enhanced or normalized != best_text:
+        return False
+    if raw and raw != normalized:
+        return False
+    pattern = r"[А-Яа-яЁё]+(?: [А-Яа-яЁё]+)*" if language == "ru" else r"[A-Za-z]+(?: [A-Za-z]+)*"
+    return re.fullmatch(pattern, normalized) is not None
+
+
 class OCRWorker(QtCore.QThread):
     result_ready = QtCore.pyqtSignal(str)
     status_update = QtCore.pyqtSignal(str)
@@ -3706,9 +4093,36 @@ class OCRWorker(QtCore.QThread):
             best_text = ""
             best_score = float("-inf")
             best_label = ""
+            if _uniform_band(self):
+                self.band_image = None
+                if not self._is_cancelled():
+                    self.result_ready.emit("")
+                return
+            if _BAND_READER and getattr(self, 'band_image', None) is not None:
+                original = self.band_image
+                try:
+                    value = _try_windows_band(self, engine, loop)
+                except Exception as exc:
+                    logging.debug("Windows line view unavailable (%s)", type(exc).__name__)
+                    value = None
+                finally:
+                    self.band_image = None
+                if self._is_cancelled():
+                    return
+                if value:
+                    self.screen_route = 'band'
+                    self.result_ready.emit(value)
+                    return
+                _finish_windows_views(self.attempts, original, self.session_id, self._is_cancelled)
+            readings = []
             for attempt_label, attempt_bitmap in self.attempts:
                 if self._is_cancelled():
                     logging.info(f"[OCR:{self.session_id}] OCR worker interrupted before attempt={attempt_label}")
+                    break
+                if attempt_label == "binary" and _can_skip_windows_binary(
+                    self.language_code, self.attempts, readings, best_text,
+                    join_paragraphs=getattr(self, 'join_paragraphs', False),
+                ):
                     break
                 try:
                     debug_log(f"Calling run_ocr_with_engine for attempt={attempt_label}...")
@@ -3736,6 +4150,7 @@ class OCRWorker(QtCore.QThread):
                         best_text = attempt_text
                         best_score = attempt_score
                         best_label = attempt_label
+                    readings.append(attempt_text)
                 except Exception as e:
                     _log_ocr_exception(f"[OCR:{self.session_id}] Windows OCR attempt={attempt_label} failed", e)
 
@@ -3839,6 +4254,312 @@ class OCRWorker(QtCore.QThread):
         debug_log(f"Emitting result: {_text_preview(recognized_text)} (len={len(recognized_text)})")
         self.result_ready.emit(recognized_text)
 
+def _rapid_word_text(patch, cancel, *, reuse_only=False):
+    if not _isolated_rapidocr_enabled():
+        if reuse_only:
+            return None
+        from arabic_word import rapid_word_items
+        engine = _get_rapidocr_engine('ar')
+        if engine is not None and not cancel():
+            return ocr_text_from_items(rapid_word_items(engine, patch))
+        return None
+
+    # An older external adapter cannot implement the recognition-only probe.
+    from component_runtime import managed_runtime, source_ocr_adapter_command
+    runtime = managed_runtime('rapidocr')
+    if runtime and not source_ocr_adapter_command(runtime):
+        from component_runtime import smart_ocr_adapter_command
+        if not (_smart_ocr_enabled() and reuse_only and smart_ocr_adapter_command(runtime)):
+            return None
+    response = _call_native_ocr_worker(
+        {"action": "recognize", "engine": "rapidocr", "root_dir": _rapidocr_local_root(),
+         "language_codes": [], "language_code": "ar", "allow_download": False, "arabic_word": True},
+        pil_variants=[("word", patch)], cancel_check=cancel,
+        **({'reuse_only': True} if reuse_only else {}))
+    for result in response.get('results') or []:
+        if result.get("word_mode") is True and not result.get("error"):
+            return result.get("text")
+    return None
+
+
+def _selection_features(worker, image):
+    if (not _SCREEN_READER or image is None or worker._is_cancelled()
+            or getattr(worker, 'language_code', '') not in _SCREEN_LANGUAGES
+            or not getattr(worker, 'join_paragraphs', False)):
+        return None
+    try:
+        from screen_reader import analyze
+        return analyze(image)
+    except Exception as exc:
+        logging.debug("Selection analysis skipped (%s)", type(exc).__name__)
+        return None
+
+
+def _rapid_selection(worker, image):
+    worker._ar_initial = None
+    features = _selection_features(worker, image)
+    if getattr(worker, 'language_code', '') == 'ko':
+        worker._ko_features = features
+    if worker._is_cancelled():
+        return None, None
+    try:
+        from component_runtime import managed_runtime, source_ocr_adapter_command
+        from screen_reader import rapid_consensus, edge_line, edge_text, faded_row, russian_alternative
+        if features is None:
+            if not _SCREEN_READER or not getattr(worker, 'join_paragraphs', False):
+                return None, None
+            height = edge_line(image, worker.language_code)
+            if not height:
+                return None, None
+        if worker.language_code != "ar" and faded_row(image.convert("L")):
+            return None, None
+        if not _isolated_rapidocr_enabled():
+            return None, None
+        runtime = managed_runtime('rapidocr')
+        if runtime and not source_ocr_adapter_command(runtime):
+            return None, None
+        response = _call_native_ocr_worker(
+            {"action": "recognize", "engine": "rapidocr", "root_dir": _rapidocr_local_root(),
+             "language_codes": [], "language_code": worker.language_code, "allow_download": False,
+             "screen_line": True, "local_views": True},
+            pil_variants=[('colour', image)], cancel_check=worker._is_cancelled)
+        rows = response.get("results")
+        if features is None:
+            if (isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict)
+                    and rows[0].get('edge_line') is True and not worker._is_cancelled()):
+                answer = edge_text(rows[0], worker.language_code, image.size, height)
+                if answer:
+                    worker.screen_route = 'edge'
+                    return answer, None
+            return None, None
+        answer, proposal = rapid_consensus(rows, worker.language_code, features)
+        if worker.language_code == 'ko' and not answer:
+            from screen_reader import korean_line
+            answer = korean_line(rows, features)
+        if worker.language_code == 'ru' and not answer:
+            worker._script_read = russian_alternative(rows, features)
+        if worker.language_code == "ar" and not answer and not worker._is_cancelled():
+            worker._ar_initial = rows
+        if answer and len(rows) == 1:
+            worker.screen_route = 'compact' if rows[0].get('compact') is True else 'original'
+        return answer, proposal
+    except Exception as exc:
+        logging.debug("Selection check unavailable (%s)", type(exc).__name__)
+        return None, None
+
+
+def _arabic_screen_line(worker, image):
+    if (not _ARABIC_SCREEN_CHECK or image is None or worker._is_cancelled()
+            or getattr(worker, 'language_code', '') != 'ar'
+            or not getattr(worker, 'join_paragraphs', False)):
+        return None
+    try:
+        from arabic_screen import screen_line
+        return screen_line(image)
+    except Exception as exc:
+        logging.debug("Arabic line check unavailable (%s)", type(exc).__name__)
+        return None
+
+
+def _rapid_screen_read(worker, image):
+    """Run only line reads that can change the final answer."""
+    gray = _arabic_screen_line(worker, image)
+    if gray is None or gray.width > 5 * gray.height or worker._is_cancelled():
+        return None, None
+    try:
+        from arabic_screen import plan_rapid
+        from component_runtime import managed_runtime, source_ocr_adapter_command
+        if not _isolated_rapidocr_enabled():
+            return None, None
+        runtime = managed_runtime('rapidocr')
+        if runtime and not source_ocr_adapter_command(runtime):
+            return None, None
+        initial = getattr(worker, '_ar_initial', None)
+
+        def probe(views):
+            # The screen and Arabic line readers share the same detector-free
+            # call. Reuse its first result only for the identical RGB input.
+            reuse = (isinstance(initial, list) and len(initial) == 3
+                     and isinstance(initial[0], dict)
+                     and initial[0].get('can_reuse_colour') is True
+                     and initial[0].get('label') == 'colour'
+                     and initial[0].get('screen_line') is True
+                     and not initial[0].get('error')
+                     and image.mode in ('RGB', 'RGBA') and image.convert('RGB') == views[0][1])
+            response = _call_native_ocr_worker(
+                {"action": "recognize", "engine": "rapidocr", "root_dir": _rapidocr_local_root(),
+                 "language_codes": [], "language_code": "ar", "allow_download": False,
+                 "arabic_line": True, "reuse_colour": reuse},
+                pil_variants=views[1:] if reuse else views, cancel_check=worker._is_cancelled)
+            rest = response.get("results") or ()
+            if reuse:
+                return [dict(initial[0], line_mode=True), *rest]
+            return rest
+
+        return plan_rapid(image, gray, probe, worker._is_cancelled,
+                          initial=initial)
+    except Exception as exc:
+        logging.debug("RapidOCR line check unavailable (%s)", type(exc).__name__)
+    return None, None
+
+
+def _try_band(worker, engine, image):
+    """A rejected result must not replace normal area recognition or its errors."""
+    try:
+        east = worker.language_code in ('ja', 'zh', 'ko')
+        areas = _eligible_band(worker, image, multiple=east or engine == 'rapidocr')
+        if (not areas and _BAND_READER and engine == 'rapidocr' and image is not None
+                and getattr(worker, 'join_paragraphs', False) and not worker._is_cancelled()):
+            from ocr_line_mode import SUPPORTED
+            from ocr_line_geometry import _classify, bands
+            if worker.language_code in SUPPORTED:
+                areas = bands(image, shift=True)
+            if not areas and worker.language_code == 'ar':
+                from ocr_line_joined import joined
+                if _classify(image) in ('multiple', 'spike') and joined(image):
+                    areas = [(0, 0, *image.size)]
+        if not areas:
+            return None
+        if engine == 'rapidocr' and len(areas) == 1:
+            from ocr_line_symbols import repeating_shapes
+            if repeating_shapes(image):
+                return None
+        cancel = worker._is_cancelled
+        code = worker.language_code
+        if engine == 'tesseract':
+            from component_runtime import tesseract_generation, tesseract_lease
+            command = worker.tess_cmd
+            if not tesseract_generation(command):
+                return None
+            lang = tesseract_language_code(code)
+            directory = _configure_installed_tesseract_data(command, lang)
+            if not directory or cancel():
+                return None
+            with tesseract_lease(command), _tesseract_model_scope(directory, command, cancel):
+                if east:
+                    from ocr_line_tesseract import east_asian_rows
+                    text = east_asian_rows(image, code, command, directory, lang, cancel, areas, worker=worker)
+                else:
+                    from ocr_line_tesseract import read_line
+                    text = read_line(image, code, command, directory, lang, cancel, worker=worker)
+        else:
+            if not _isolated_rapidocr_enabled():
+                return None
+            # Resolve the current generation only once, inside the worker request.
+            # If it is busy, reserve the one-shot process for the normal page path.
+            from ocr_line_mode import accept_rows
+            patches = [(f'band-{i}', image.crop(area) if len(areas) > 1 else image)
+                       for i, area in enumerate(areas)]
+            response = _call_native_ocr_worker(
+                {"action": "recognize", "engine": "rapidocr", "root_dir": _rapidocr_unmanaged_root(),
+                 "language_codes": [], "language_code": code, "allow_download": False,
+                 "screen_line": True, "band_version": 2},
+                pil_variants=patches, cancel_check=cancel, resident_only=True)
+            result = response.get("results") or []
+            text = accept_rows(result, patches, areas)
+            if text:
+                from ocr_line_mode import validation_text
+                candidate = _make_auto_ocr_candidate(
+                    validation_text(text, code), engine="rapidocr", language_code=code,
+                    confidence=min(row["confidence"] for row in result), boxes_count=len(result))
+                if candidate.reject_reason:
+                    return None
+        if not isinstance(text, str) or not text.strip() or cancel():
+            return None
+        worker.screen_route = 'band'
+        return text
+    except Exception as exc:
+        logging.debug("Local line view unavailable (%s)", type(exc).__name__)
+        return None
+
+
+def _confirmed_area_word(worker, engine):
+    """Optional one-word read. Any doubt or unsupported engine uses the ordinary pipeline."""
+    image = getattr(worker, 'word_image', None)
+    if image is None:
+        return None
+    worker.word_image = None
+    cancel = worker._is_cancelled
+    if getattr(worker, 'language_code', '') != 'ar' or cancel():
+        return None
+    try:
+        from arabic_word import word_crop
+        patch = word_crop(image, rapid=engine == 'rapidocr')
+        if patch is None or cancel():
+            return None
+        if engine == 'tesseract':
+            data_dir = _configure_installed_tesseract_data(worker.tess_cmd, 'ara')
+            if not data_dir or cancel():
+                return None
+            # One word has no paragraph breaks. Keep the same TSV decoding for both modes.
+            text = _run_tesseract_ocr_image_with_cmd(
+                patch, worker.tess_cmd, 'ara', worker.context, worker.session_id,
+                cancel_check=cancel, join_paragraphs=True, data_dir=data_dir, single_word=True)
+        elif engine == 'rapidocr':
+            text = _rapid_word_text(patch, cancel)
+        else:
+            return None
+        if text and not cancel():
+            from arabic_pixel_check import confirmed_word
+            return confirmed_word(image, text, cancel)
+    except Exception as exc:
+        logging.debug("Arabic word check unavailable (%s)", type(exc).__name__)
+    return None
+
+
+def _review_arabic_line(image, text, cancelled, *, rapid):
+    """Check a full local reading once. Leave ambiguous pixels and timings alone."""
+    if image is None or not isinstance(text, str) or len(text) > 120 or cancelled():
+        return text
+    try:
+        # The two engines confuse different numeral systems. Never chain
+        # omission repair and clock verification on the same reading.
+        if any(c.isdecimal() for c in text):
+            if rapid:
+                from smart_ocr_indic import inspect_field
+                return inspect_field(image, text)
+            if any('0' <= c <= '9' for c in text):
+                from smart_ocr_clock import inspect_clock
+                return inspect_clock(image, text, cancelled)
+            return text
+        from smart_ocr_vowels import inspect_vowels
+        checked = inspect_vowels(image, text, cancelled)
+        if checked != text or cancelled() or image.width > 235:
+            return checked
+        from smart_ocr_word import recover
+
+        def read(patch, cancel):
+            return _rapid_word_text(patch, cancel, reuse_only=True)
+
+        return recover(image, text, read if rapid else None, cancelled)
+    except Exception as exc:
+        logging.debug("Arabic field review unavailable (%s)", type(exc).__name__)
+        return text
+
+
+def _try_smart_line(worker):
+    original = getattr(worker, 'smart_image', None)
+    if original is None:
+        return False
+    worker.smart_image = None
+    if worker.language_code == 'ar' and worker.context == 'primary':
+        # The fast readers can agree on the same missing Arabic-Indic digit.
+        # Always run the full selected engine first. Keep the unfiltered
+        # pixels for the final local check. Do not retain them after the read.
+        if not worker._is_cancelled():
+            if isinstance(worker, TesseractOCRWorker):
+                worker._vowel_crop = original
+            elif type(worker) is RapidOCRWorker:
+                worker._numeric_crop = original
+        return False
+    try:
+        from smart_ocr_runtime import try_smart
+        return try_smart(worker, original)
+    except Exception as error:
+        logging.debug('Local OCR preview unavailable (%s)', type(error).__name__)
+        return worker._is_cancelled()
+
+
 class TesseractOCRWorker(QtCore.QThread):
     result_ready = QtCore.pyqtSignal(str)
     status_update = QtCore.pyqtSignal(str)
@@ -3861,19 +4582,54 @@ class TesseractOCRWorker(QtCore.QThread):
         return self.cancel_requested or self.isInterruptionRequested()
 
     def run(self):
+        if _smart_ocr_enabled() and _try_smart_line(self):
+            return
         logging.info(
             f"[OCR:{self.session_id}] TesseractOCRWorker started; context={self.context}, "
             f"language={self.language_code}, variants={[label for label, _image in self.pil_variants]}"
         )
         text = ""
+        marks_token = None
+        if (_BAND_READER and getattr(self, 'band_image', None) is not None
+                and self.language_code in ('ar', 'fa') and getattr(self, 'join_paragraphs', False)):
+            marks_token = _RANK_ATTACHED_MARKS.set(True)
         try:
             if not self.tess_cmd:
                 logging.error(f"[OCR:{self.session_id}] Tesseract worker has no executable path")
-            elif not self.pil_variants:
+            elif _uniform_band(self):
+                self.band_image = None
+            elif not self.pil_variants and not (_BAND_READER and getattr(self, 'band_image', None) is not None):
                 logging.error(f"[OCR:{self.session_id}] Tesseract worker has no image variants")
             else:
                 tess_lang = tesseract_language_code(self.language_code)
-                text = _recognize_tesseract_variants_with_cmd(
+                band = getattr(self, 'band_image', None) if _BAND_READER else None
+                if band is not None:
+                    self.band_image = None
+                    image = band
+                    self.line_dispute = None
+                    confirmed = _try_band(self, 'tesseract', image)
+                else:
+                    image = getattr(self, 'word_image', None)
+                    confirmed = _confirmed_area_word(self, 'tesseract')
+                if not confirmed and not self.pil_variants and not self._is_cancelled():
+                    self.pil_variants = [(k, frame.convert("L")) for k, frame in _area_variants(
+                        image, self.session_id)]
+                options = {}
+                if getattr(self, 'batch_area', False):
+                    options['batch_area'] = True
+                elif band is not None and getattr(self, 'join_paragraphs', False):
+                    from ocr_line_mode import SUPPORTED
+                    if self.language_code in SUPPORTED:
+                        options['batch_area'] = True
+                elif band is None and image is not None and self.language_code == 'ar':
+                    options['batch_word'] = True
+                if not confirmed and image is not None and _SCREEN_READER:
+                    self.line_features = _selection_features(self, image)
+                    if self.line_features is not None:
+                        options['screen_worker'] = self
+                if not confirmed and image is not None and _ARABIC_SCREEN_CHECK:
+                    options["screen_line"] = _arabic_screen_line(self, image)
+                text = confirmed or _recognize_tesseract_variants_with_cmd(
                     self.pil_variants,
                     self.tess_cmd,
                     tess_lang,
@@ -3882,7 +4638,15 @@ class TesseractOCRWorker(QtCore.QThread):
                     status_callback=self.status_update.emit,
                     cancel_check=self._is_cancelled,
                     join_paragraphs=getattr(self, 'join_paragraphs', False),
+                    **options,
                 ) or ""
+                if band is not None and self.line_dispute and not self._is_cancelled():
+                    from ocr_line_guard import adjudicate
+                    text = adjudicate(self.line_dispute, text)
+                    self.screen_route = 'adjudicate'
+                if text and options.get('screen_worker') is not None and not self._is_cancelled():
+                    from screen_reader import recover_spacing
+                    text = recover_spacing(text, self.language_code, self.line_features)
                 if self.language_code in {"universal", "auto"} and text:
                     candidate = _make_auto_ocr_candidate(
                         text,
@@ -3907,7 +4671,15 @@ class TesseractOCRWorker(QtCore.QThread):
         except Exception as e:
             self.failure_reason = "tesseract_error"
             _log_ocr_exception(f"[OCR:{self.session_id}] TesseractOCRWorker failed", e)
+        finally:
+            if marks_token is not None:
+                _RANK_ATTACHED_MARKS.reset(marks_token)
+            self.line_features = None
+            vowel_crop = getattr(self, '_vowel_crop', None)
+            self._vowel_crop = None
 
+        if vowel_crop is not None:
+            text = _review_arabic_line(vowel_crop, text, self._is_cancelled, rapid=False)
         if self._is_cancelled():
             logging.info(f"[OCR:{self.session_id}] Tesseract worker result suppressed after interruption")
             return
@@ -3918,12 +4690,161 @@ class TesseractOCRWorker(QtCore.QThread):
         self.result_ready.emit(text)
 
 
+def _area_variants(pil_image, session_id, keep_diagnostics=False):
+    from PIL import Image, ImageEnhance, ImageOps, ImageStat
+    # --- 1. Определяем тёмный/светлый фон ---
+    raw_pil_for_ocr = pil_image.convert('L')
+    stat = ImageStat.Stat(raw_pil_for_ocr)
+    mean_brightness = stat.mean[0]
+    is_dark_bg = mean_brightness < 128
+    logging.info(
+        f"[OCR:{session_id}] Raw image stats: size={pil_image.width}x{pil_image.height}, "
+        f"mean={mean_brightness:.1f}, extrema={stat.extrema[0]}, mode={pil_image.mode}, dark_bg={is_dark_bg}"
+    )
+
+    # --- 2. Если тёмный фон — инвертируем для OCR (чёрный текст на белом) ---
+    if is_dark_bg:
+        pil_image = ImageOps.invert(pil_image.convert('RGB')).convert('L')
+        logging.info(f"[OCR:{session_id}] Dark background detected (mean={mean_brightness:.0f}), inverted")
+    else:
+        pil_image = raw_pil_for_ocr
+
+    pil_image = ImageOps.autocontrast(pil_image, cutoff=1)
+
+    # --- 4. Умное масштабирование на основе высоты изображения ---
+    # Windows OCR лучше всего работает при высоте текста ~35-50px
+    # Используем высоту выделения как основной ориентир
+    height = pil_image.height
+
+    if height < 20:
+        scale_factor = 6.0
+    elif height < 40:
+        scale_factor = 4.0
+    elif height < 80:
+        scale_factor = 3.0
+    elif height < 150:
+        scale_factor = 2.0
+    elif height < 300:
+        scale_factor = 1.5
+    else:
+        scale_factor = 1.0
+
+    if scale_factor > 1.0:
+        new_w = int(pil_image.width * scale_factor)
+        new_h = int(pil_image.height * scale_factor)
+        pil_image = pil_image.resize((new_w, new_h), Image.LANCZOS)
+        logging.info(f"[OCR:{session_id}] Scaled {scale_factor:.1f}x -> {new_w}x{new_h}")
+
+    # --- 5. Умное улучшение контраста (адаптивное) ---
+    stat = ImageStat.Stat(pil_image)
+    stddev = stat.stddev[0]  # стандартное отклонение яркости
+
+    if stddev < 30:
+        # Низкоконтрастное изображение — нужно больше усиления
+        contrast_factor = 2.5
+    elif stddev < 60:
+        contrast_factor = 1.8
+    else:
+        contrast_factor = 1.3  # Уже контрастное — не портим
+    logging.info(
+        f"[OCR:{session_id}] Preprocess contrast stats: stddev={stddev:.1f}, "
+        f"contrast_factor={contrast_factor:.2f}, source_height={height}"
+    )
+
+    enhancer = ImageEnhance.Contrast(pil_image)
+    pil_image = enhancer.enhance(contrast_factor)
+
+    # --- 6. Лёгкое повышение резкости (не агрессивное) ---
+    enhancer = ImageEnhance.Sharpness(pil_image)
+    pil_image = enhancer.enhance(1.5)
+
+    def edge_mean_luminance(image):
+        probe = image if image.mode == 'L' else image.convert('L')
+        w, h = probe.size
+        band = max(1, min(w, h, max(2, min(w, h) // 18)))
+        crops = [
+            probe.crop((0, 0, w, band)),
+            probe.crop((0, max(0, h - band), w, h)),
+            probe.crop((0, 0, band, h)),
+            probe.crop((max(0, w - band), 0, w, h)),
+        ]
+        values = [ImageStat.Stat(crop).mean[0] for crop in crops if crop.size[0] > 0 and crop.size[1] > 0]
+        return sum(values) / len(values) if values else ImageStat.Stat(probe).mean[0]
+
+    def add_ocr_border_and_normalize(image, label):
+        # OCR стабильнее, когда фон по краям светлый, а текст темный.
+        normalized = image if image.mode == 'L' else image.convert('L')
+        edge_mean = edge_mean_luminance(normalized)
+        overall_mean = ImageStat.Stat(normalized).mean[0]
+        if edge_mean < 128:
+            normalized = ImageOps.invert(normalized)
+            logging.info(
+                f"[OCR:{session_id}] Polarity normalized for {label}: inverted "
+                f"(edge_mean={edge_mean:.1f}, overall_mean={overall_mean:.1f})"
+            )
+            edge_mean = edge_mean_luminance(normalized)
+        else:
+            logging.info(
+                f"[OCR:{session_id}] Polarity kept for {label}: "
+                f"edge_mean={edge_mean:.1f}, overall_mean={overall_mean:.1f}"
+            )
+        border_fill = 255 if edge_mean >= 128 else 0
+        border_size = min(32, max(10, int(normalized.height * 0.08)))
+        normalized = ImageOps.expand(normalized, border=border_size, fill=border_fill)
+        logging.info(
+            f"[OCR:{session_id}] Preprocessed variant {label}: {normalized.width}x{normalized.height}; "
+            f"border_fill={border_fill}, border_size={border_size}, "
+            f"extrema={ImageStat.Stat(normalized).extrema[0]}"
+        )
+        if keep_diagnostics:
+            _save_pil_debug(normalized, session_id, f"preprocessed_{label}")
+        return normalized
+
+    # --- 7. Создаем несколько OCR-вариантов вместо одной рискованной обработки ---
+    raw_soft_pil = add_ocr_border_and_normalize(raw_pil_for_ocr, "raw")
+    enhanced_pil = add_ocr_border_and_normalize(pil_image, "enhanced")
+    ocr_pil_variants = [("raw", raw_soft_pil), ("enhanced", enhanced_pil)]
+
+    if height < 120:
+        binary_pil = pil_image.copy()
+        try:
+            import numpy as np
+            arr = np.array(binary_pil)
+            hist, _ = np.histogram(arr.ravel(), bins=256, range=(0, 256))
+            total = arr.size
+            sum_total = np.dot(np.arange(256), hist)
+            sum_bg, weight_bg, max_var, threshold = 0.0, 0, 0.0, 128
+            for t in range(256):
+                weight_bg += hist[t]
+                if weight_bg == 0:
+                    continue
+                weight_fg = total - weight_bg
+                if weight_fg == 0:
+                    break
+                sum_bg += t * hist[t]
+                mean_bg = sum_bg / weight_bg
+                mean_fg = (sum_total - sum_bg) / weight_fg
+                var_between = weight_bg * weight_fg * (mean_bg - mean_fg) ** 2
+                if var_between > max_var:
+                    max_var = var_between
+                    threshold = t
+            binary_pil = binary_pil.point(lambda x: 255 if x > threshold else 0, 'L')
+            logging.info(f"[OCR:{session_id}] Otsu binarization for binary variant: threshold={threshold}")
+        except ImportError:
+            binary_pil = binary_pil.point(lambda x: 255 if x > 128 else 0, 'L')
+            logging.info(f"[OCR:{session_id}] Numpy unavailable; binary variant threshold=128")
+        binary_pil = add_ocr_border_and_normalize(binary_pil, "binary")
+        ocr_pil_variants.append(("binary", binary_pil))
+    return ocr_pil_variants
+
+
 class RapidOCRWorker(QtCore.QThread):
     result_ready = QtCore.pyqtSignal(str)
     status_update = QtCore.pyqtSignal(str)
 
     def __init__(self, pil_variants, context, session_id, parent=None):
         super().__init__(parent)
+        self._defer_page = pil_variants is None
         self.pil_variants = list(pil_variants or [])
         self.context = context
         self.session_id = session_id
@@ -3938,29 +4859,128 @@ class RapidOCRWorker(QtCore.QThread):
         return self.cancel_requested or self.isInterruptionRequested()
 
     def run(self):
+        if _smart_ocr_enabled() and _try_smart_line(self):
+            return
+        if _uniform_band(self):
+            self._numeric_crop = None
+            self.band_image = None
+            if not self._is_cancelled():
+                self.result_ready.emit("")
+            return
+        if ((_SCREEN_READER and getattr(self, 'word_image', None) is not None)
+                or (_BAND_READER and getattr(self, 'band_image', None) is not None)):
+            from native_worker_client import OCR_CLIENT
+            with OCR_CLIENT.selection():
+                return self._run_capture()
+        return self._run_capture()
+
+    def _run_capture(self):
         logging.info(
             f"[OCR:{self.session_id}] RapidOCRWorker started; context={self.context}, "
             f"variants={[label for label, _image in self.pil_variants]}"
         )
         text = ""
         try:
-            if not self.pil_variants:
+            pending = (getattr(self, 'word_image', None) is not None
+                       or (_BAND_READER and getattr(self, 'band_image', None) is not None))
+            if not self.pil_variants and not (self._defer_page and pending):
                 self.failure_reason = "rapidocr_empty"
                 logging.error(f"[OCR:{self.session_id}] RapidOCR worker has no image variants")
             else:
-                text, failure_reason = _recognize_rapidocr_variants(
-                    self.pil_variants,
-                    self.context,
-                    self.session_id,
-                    cancel_check=self._is_cancelled,
-                    join_paragraphs=getattr(self, 'join_paragraphs', False),
-                    language_code=getattr(self, 'language_code', 'en'),
-                )
-                self.failure_reason = failure_reason or None
+                band = getattr(self, 'band_image', None) if _BAND_READER else None
+                if band is not None:
+                    self.band_image = None
+                    image = band
+                    text = _try_band(self, 'rapidocr', image)
+                else:
+                    image = getattr(self, 'word_image', None)
+                    text = _confirmed_area_word(self, 'rapidocr')
+                self._script_read = None
+                recover = proposal = None
+                if not text and image is not None and _SCREEN_READER:
+                    text, proposal = _rapid_selection(self, image)
+                    if text and getattr(self, 'screen_route', '') not in ('original', 'compact', 'edge'):
+                        self.screen_route = 'line'
+                if not text and image is not None and _ARABIC_SCREEN_CHECK:
+                    try:
+                        text, recover = _rapid_screen_read(self, image)
+                    finally:
+                        self._ar_initial = None
+                if not text and not self._is_cancelled():
+                    if self._defer_page:
+                        # Keep the captured pixels local to this invocation.
+                        self.pil_variants = [(k, im.convert('RGB'))
+                                             for k, im in _area_variants(image, self.session_id)]
+                        if self._is_cancelled():
+                            return
+                    # A different ranking rule must never turn a valid line into a page retry.
+                    token = None
+                    if (band is not None and self.language_code in ('ar', 'fa')
+                            and getattr(self, 'join_paragraphs', False)):
+                        token = _RANK_ATTACHED_MARKS.set(True)
+                    try:
+                        text, failure_reason = _recognize_rapidocr_variants(
+                            self.pil_variants,
+                            self.context,
+                            self.session_id,
+                            cancel_check=self._is_cancelled,
+                            join_paragraphs=getattr(self, 'join_paragraphs', False),
+                            language_code=getattr(self, 'language_code', 'en'),
+                            **({"review_boxes": True} if getattr(self, '_numeric_crop', None) is not None else {}),
+                        )
+                    finally:
+                        if token is not None:
+                            _RANK_ATTACHED_MARKS.reset(token)
+                    if recover and not self._is_cancelled():
+                        try:
+                            updated = recover(text)
+                        except Exception as exc:
+                            logging.debug("RapidOCR rescue unavailable (%s)", type(exc).__name__)
+                        else:
+                            if updated != text:
+                                text = updated
+                                failure_reason = None
+                    if self._script_read and not failure_reason and not self._is_cancelled():
+                        from screen_reader import matches_mixed_script
+                        if matches_mixed_script(text, self._script_read):
+                            text = self._script_read
+                            self.screen_route = 'script'
+                    if proposal and not self._is_cancelled():
+                        from screen_reader import rescue_fragment
+                        if rescue_fragment(text, failure_reason, proposal, self.language_code):
+                            text, failure_reason = proposal, None
+                            self.screen_route = 'rescue'
+                    self.failure_reason = failure_reason or None
+                features = getattr(self, '_ko_features', None)
+                if text and features is not None and not self._is_cancelled():
+                    try:
+                        from korean_spacing import add_korean_spaces
+                        text = add_korean_spaces(text, 'ko', features)
+                    except Exception as exc:
+                        logging.debug("Korean space check unavailable (%s)", type(exc).__name__)
+                if (band is not None and text and self.language_code == 'ar'
+                        and getattr(self, 'join_paragraphs', False) and not self._is_cancelled()):
+                    try:
+                        from ocr_line_vowels import verify_display
+                        text = verify_display(band, text, cancel=self._is_cancelled,
+                                              allow_stems=os.environ.get("CLICKNTRANSLATE_OCR_STEMS") == "1")
+                    except Exception as exc:
+                        logging.debug("Arabic verification unavailable (%s)", type(exc).__name__)
         except Exception as e:
             self.failure_reason = "rapidocr_error"
             _log_ocr_exception(f"[OCR:{self.session_id}] RapidOCRWorker failed", e)
 
+        finally:
+            self._ko_features = None
+            numeric_crop = getattr(self, '_numeric_crop', None)
+            self._numeric_crop = None
+
+        if numeric_crop is not None and self.failure_reason not in {
+                "rapidocr_error", "rapidocr_unavailable", "rapidocr_empty"}:
+            reviewed = _review_arabic_line(numeric_crop, text, self._is_cancelled, rapid=True)
+            if reviewed and reviewed != text and not self._is_cancelled():
+                # A verified recovery supersedes the first pass's rejection.
+                text, self.failure_reason = reviewed, None
         if self._is_cancelled():
             logging.info(f"[OCR:{self.session_id}] RapidOCR worker result suppressed after interruption")
             return
@@ -5600,7 +6620,7 @@ class ScreenCaptureOverlay(QWidget):
             getattr(self, "_session_id", "unknown"),
         )
 
-    def _start_tesseract_worker(self, pil_variants, language_code, context, session_id):
+    def _start_tesseract_worker(self, pil_variants, language_code, context, session_id, *, word_image=None, batch_area=False, smart_image=None):
         tess_cmd = self.get_tesseract_cmd()
         if not tess_cmd:
             logging.error(f"[OCR:{session_id}] Tesseract executable not found for async context={context}.")
@@ -5614,15 +6634,30 @@ class ScreenCaptureOverlay(QWidget):
             context,
             session_id,
         )
+        if smart_image is not None:
+            self.ocr_worker.smart_image = smart_image
+        if word_image is not None:
+            if _BAND_READER:
+                self.ocr_worker.band_image = word_image
+            else:
+                self.ocr_worker.word_image = word_image
+        self.ocr_worker.batch_area = batch_area
         _launch_area_worker(self, session_id)
 
-    def _start_rapidocr_worker(self, pil_variants, context, session_id, language_code='en'):
+    def _start_rapidocr_worker(self, pil_variants, context, session_id, language_code='en', *, word_image=None, smart_image=None):
         self.ocr_worker = RapidOCRWorker(
             pil_variants,
             context,
             session_id,
         )
         self.ocr_worker.language_code = language_code
+        if smart_image is not None:
+            self.ocr_worker.smart_image = smart_image
+        if word_image is not None:
+            if _BAND_READER:
+                self.ocr_worker.band_image = word_image
+            else:
+                self.ocr_worker.word_image = word_image
         _launch_area_worker(self, session_id, status=True)
 
     def _start_easyocr_worker(self, pil_variants, language_code, context, session_id):
@@ -5769,113 +6804,14 @@ class ScreenCaptureOverlay(QWidget):
             _launch_area_worker(self, session_id, api=True)
             return
 
-        # --- 1. Определяем тёмный/светлый фон ---
-        raw_pil_for_ocr = pil_image.convert('L')
-        stat = ImageStat.Stat(raw_pil_for_ocr)
-        mean_brightness = stat.mean[0]
-        is_dark_bg = mean_brightness < 128
-        logging.info(
-            f"[OCR:{session_id}] Raw image stats: size={pil_image.width}x{pil_image.height}, "
-            f"mean={mean_brightness:.1f}, extrema={stat.extrema[0]}, mode={pil_image.mode}, dark_bg={is_dark_bg}"
-        )
-
-        # --- 2. Если тёмный фон — инвертируем для OCR (чёрный текст на белом) ---
-        if is_dark_bg:
-            pil_image = ImageOps.invert(pil_image.convert('RGB')).convert('L')
-            logging.info(f"[OCR:{session_id}] Dark background detected (mean={mean_brightness:.0f}), inverted")
-        else:
-            pil_image = raw_pil_for_ocr
-
-        pil_image = ImageOps.autocontrast(pil_image, cutoff=1)
-
-        # --- 4. Умное масштабирование на основе высоты изображения ---
-        # Windows OCR лучше всего работает при высоте текста ~35-50px
-        # Используем высоту выделения как основной ориентир
-        height = pil_image.height
-
-        if height < 20:
-            scale_factor = 6.0
-        elif height < 40:
-            scale_factor = 4.0
-        elif height < 80:
-            scale_factor = 3.0
-        elif height < 150:
-            scale_factor = 2.0
-        elif height < 300:
-            scale_factor = 1.5
-        else:
-            scale_factor = 1.0
-
-        if scale_factor > 1.0:
-            new_w = int(pil_image.width * scale_factor)
-            new_h = int(pil_image.height * scale_factor)
-            pil_image = pil_image.resize((new_w, new_h), Image.LANCZOS)
-            logging.info(f"[OCR:{session_id}] Scaled {scale_factor:.1f}x -> {new_w}x{new_h}")
-
-        # --- 5. Умное улучшение контраста (адаптивное) ---
-        stat = ImageStat.Stat(pil_image)
-        stddev = stat.stddev[0]  # стандартное отклонение яркости
-
-        if stddev < 30:
-            # Низкоконтрастное изображение — нужно больше усиления
-            contrast_factor = 2.5
-        elif stddev < 60:
-            contrast_factor = 1.8
-        else:
-            contrast_factor = 1.3  # Уже контрастное — не портим
-        logging.info(
-            f"[OCR:{session_id}] Preprocess contrast stats: stddev={stddev:.1f}, "
-            f"contrast_factor={contrast_factor:.2f}, source_height={height}"
-        )
-
-        enhancer = ImageEnhance.Contrast(pil_image)
-        pil_image = enhancer.enhance(contrast_factor)
-
-        # --- 6. Лёгкое повышение резкости (не агрессивное) ---
-        enhancer = ImageEnhance.Sharpness(pil_image)
-        pil_image = enhancer.enhance(1.5)
-
-        def edge_mean_luminance(image):
-            probe = image if image.mode == 'L' else image.convert('L')
-            w, h = probe.size
-            band = max(1, min(w, h, max(2, min(w, h) // 18)))
-            crops = [
-                probe.crop((0, 0, w, band)),
-                probe.crop((0, max(0, h - band), w, h)),
-                probe.crop((0, 0, band, h)),
-                probe.crop((max(0, w - band), 0, w, h)),
-            ]
-            values = [ImageStat.Stat(crop).mean[0] for crop in crops if crop.size[0] > 0 and crop.size[1] > 0]
-            return sum(values) / len(values) if values else ImageStat.Stat(probe).mean[0]
-
-        def add_ocr_border_and_normalize(image, label):
-            # OCR стабильнее, когда фон по краям светлый, а текст темный.
-            normalized = image if image.mode == 'L' else image.convert('L')
-            edge_mean = edge_mean_luminance(normalized)
-            overall_mean = ImageStat.Stat(normalized).mean[0]
-            if edge_mean < 128:
-                normalized = ImageOps.invert(normalized)
-                logging.info(
-                    f"[OCR:{session_id}] Polarity normalized for {label}: inverted "
-                    f"(edge_mean={edge_mean:.1f}, overall_mean={overall_mean:.1f})"
-                )
-                edge_mean = edge_mean_luminance(normalized)
-            else:
-                logging.info(
-                    f"[OCR:{session_id}] Polarity kept for {label}: "
-                    f"edge_mean={edge_mean:.1f}, overall_mean={overall_mean:.1f}"
-                )
-            border_fill = 255 if edge_mean >= 128 else 0
-            border_size = min(32, max(10, int(normalized.height * 0.08)))
-            normalized = ImageOps.expand(normalized, border=border_size, fill=border_fill)
-            logging.info(
-                f"[OCR:{session_id}] Preprocessed variant {label}: {normalized.width}x{normalized.height}; "
-                f"border_fill={border_fill}, border_size={border_size}, "
-                f"extrema={ImageStat.Stat(normalized).extrema[0]}"
-            )
-            if keep_diagnostics:
-                _save_pil_debug(normalized, session_id, f"preprocessed_{label}")
-            return normalized
+        # The proof needs the original opaque pixels, before normalizing or resizing.
+        word_image = None
+        band_capture = _band_capture(self.mode, keep_diagnostics)
+        max_width = 1200 if (_SCREEN_READER or band_capture) and ocr_engine_type in {"rapidocr", "rapid"} else 800
+        if ocr_engine_type in {"rapidocr", "rapid", "tesseract"} and pil_image.width <= max_width and pil_image.height <= 220:
+            from api_providers import _ARABIC_PIXELS
+            if _ARABIC_PIXELS or _SCREEN_READER or band_capture:
+                word_image = pil_image
 
         def pil_l_to_qimage(image):
             image = image.convert('L')
@@ -5883,41 +6819,13 @@ class ScreenCaptureOverlay(QWidget):
             qimg = QtGui.QImage(data, image.width, image.height, image.width, QtGui.QImage.Format_Grayscale8)
             return qimg.copy()
 
-        # --- 7. Создаем несколько OCR-вариантов вместо одной рискованной обработки ---
-        raw_soft_pil = add_ocr_border_and_normalize(raw_pil_for_ocr, "raw")
-        enhanced_pil = add_ocr_border_and_normalize(pil_image, "enhanced")
-        ocr_pil_variants = [("raw", raw_soft_pil), ("enhanced", enhanced_pil)]
-
-        if height < 120:
-            binary_pil = pil_image.copy()
-            try:
-                import numpy as np
-                arr = np.array(binary_pil)
-                hist, _ = np.histogram(arr.ravel(), bins=256, range=(0, 256))
-                total = arr.size
-                sum_total = np.dot(np.arange(256), hist)
-                sum_bg, weight_bg, max_var, threshold = 0.0, 0, 0.0, 128
-                for t in range(256):
-                    weight_bg += hist[t]
-                    if weight_bg == 0:
-                        continue
-                    weight_fg = total - weight_bg
-                    if weight_fg == 0:
-                        break
-                    sum_bg += t * hist[t]
-                    mean_bg = sum_bg / weight_bg
-                    mean_fg = (sum_total - sum_bg) / weight_fg
-                    var_between = weight_bg * weight_fg * (mean_bg - mean_fg) ** 2
-                    if var_between > max_var:
-                        max_var = var_between
-                        threshold = t
-                binary_pil = binary_pil.point(lambda x: 255 if x > threshold else 0, 'L')
-                logging.info(f"[OCR:{session_id}] Otsu binarization for binary variant: threshold={threshold}")
-            except ImportError:
-                binary_pil = binary_pil.point(lambda x: 255 if x > 128 else 0, 'L')
-                logging.info(f"[OCR:{session_id}] Numpy unavailable; binary variant threshold=128")
-            binary_pil = add_ocr_border_and_normalize(binary_pil, "binary")
-            ocr_pil_variants.append(("binary", binary_pil))
+        deferred = (word_image is not None and (_SCREEN_READER or _BAND_READER) and not keep_diagnostics
+                    and ocr_engine_type in {"rapidocr", "rapid"})
+        local_bands = band_capture and pil_image.width <= 1200 and pil_image.height <= 220
+        win_deferred = local_bands and ocr_engine_type in ("windows", "windows ocr")
+        tess_deferred = local_bands and ocr_engine_type == "tesseract" and word_image is not None
+        ocr_pil_variants = [] if deferred or win_deferred or tess_deferred else _area_variants(
+            pil_image, session_id, keep_diagnostics)
         self._last_ocr_pil_variants = list(ocr_pil_variants) if keep_diagnostics else []
 
         combo_data = self.lang_combo.currentData()
@@ -5950,18 +6858,31 @@ class ScreenCaptureOverlay(QWidget):
             f"translate_pair={self._current_translate_pair() if self.mode == 'translate' else None}"
         )
 
+        include_pixels = (band_capture or (_ARABIC_PIXELS and language_code == 'ar') or
+                          (_SCREEN_READER and language_code in _SCREEN_LANGUAGES and language_code != 'ar')) if word_image is not None else False
+        word_options = {"word_image": word_image} if include_pixels else {}
+        if (_smart_ocr_enabled() and not include_pixels and not keep_diagnostics and self.mode == 'translate'
+                and ((language_code in ('en', 'ru') and ocr_engine_type in ('tesseract', 'rapidocr', 'rapid'))
+                     or (language_code == 'ar' and ocr_engine_type in ('rapidocr', 'rapid', 'tesseract') and sys.platform == 'win32'))
+                and (sys.platform == 'win32' or ocr_engine_type == 'tesseract')
+                and pil_image.width <= 800 and pil_image.height <= 170):
+            word_options['smart_image'] = pil_image
         if ocr_engine_type == "tesseract":
             # Пробуем несколько подготовленных вариантов: один фильтр часто спасает один кейс и ломает другой.
             tess_variants = [(label, image.convert('L') if image.mode != 'L' else image) for label, image in ocr_pil_variants]
-            self._start_tesseract_worker(tess_variants, language_code, "primary", session_id)
+            if not include_pixels and _batch_area_enabled(self.mode, keep_diagnostics, language_code, pil_image):
+                word_options["batch_area"] = True
+            self._start_tesseract_worker(tess_variants, language_code, "primary", session_id, **word_options)
             return  # Не использовать Windows OCR ниже
 
         if ocr_engine_type in {"rapidocr", "rapid"}:
-            rapid_variants = [
+            if deferred and not include_pixels:
+                ocr_pil_variants = _area_variants(pil_image, session_id)
+            rapid_variants = None if deferred and include_pixels else [
                 (label, image.convert("RGB") if image.mode != "RGB" else image)
                 for label, image in ocr_pil_variants
             ]
-            self._start_rapidocr_worker(rapid_variants, "primary", session_id, language_code=language_code)
+            self._start_rapidocr_worker(rapid_variants, "primary", session_id, language_code=language_code, **word_options)
             return  # RapidOCR сам делает text detection + recognition и возвращает confidence
 
         if ocr_engine_type in {"easyocr", "easy", "apple vision"}:
@@ -5985,6 +6906,9 @@ class ScreenCaptureOverlay(QWidget):
                 self.handle_ocr_result("", session_id)
                 return
 
+        if win_deferred and (use_universal or language_code not in ('en', 'ru')):
+            win_deferred = False
+            ocr_pil_variants = _area_variants(pil_image, session_id)
         windows_qimage_attempts = [("raw", raw_qimage)]
         for variant_label, variant_pil in ocr_pil_variants:
             windows_qimage_attempts.append((variant_label, pil_l_to_qimage(variant_pil)))
@@ -5997,6 +6921,9 @@ class ScreenCaptureOverlay(QWidget):
             if bitmap is not None:
                 bitmap_attempts.append((attempt_label, bitmap))
 
+        if not bitmap_attempts and win_deferred:
+            win_deferred = False
+            _finish_windows_views(bitmap_attempts, pil_image, session_id, lambda: False)
         if not bitmap_attempts:
             logging.error(f"[OCR:{session_id}] Could not create a Windows OCR bitmap")
             self.handle_ocr_result("", session_id)
@@ -6010,6 +6937,8 @@ class ScreenCaptureOverlay(QWidget):
             session_id=session_id,
         )
 
+        if win_deferred:
+            self.ocr_worker.band_image = pil_image
         _launch_area_worker(self, session_id, status=True)
 
     def _handle_api_ocr_result(self, result, session_id):

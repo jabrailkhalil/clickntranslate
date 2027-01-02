@@ -54,6 +54,26 @@ def set_pointer_hover(button, hovered):
         button.update()
 
 
+def _set_focus_property(widget, enabled):
+    """Style changes can synchronously close the overlay owning this widget."""
+    from PyQt5 import sip
+    if sip.isdeleted(widget):
+        return False
+    if bool(widget.property('keyboardFocus')) == enabled:
+        return True
+    widget.setProperty('keyboardFocus', enabled)
+    if sip.isdeleted(widget):
+        return False
+    widget.style().unpolish(widget)
+    if sip.isdeleted(widget):
+        return False
+    widget.style().polish(widget)
+    if sip.isdeleted(widget):
+        return False
+    widget.update()
+    return not sip.isdeleted(widget)
+
+
 def _clear_background_focus(widget):
     """Blank surfaces dismiss editing; controls keep their normal mouse behavior."""
     from PyQt5 import sip
@@ -86,10 +106,8 @@ def _clear_background_focus(widget):
         finish_edit()
     if sip.isdeleted(focused):
         return
-    if focused.property('keyboardFocus'):
-        focused.setProperty('keyboardFocus', False)
-        focused.style().unpolish(focused)
-        focused.style().polish(focused)
+    if not _set_focus_property(focused, False):
+        return
     focused.clearFocus()
     if sip.isdeleted(focused):
         return
@@ -119,13 +137,11 @@ def _install_keyboard_focus_tracking():
 
         def _set_keyboard_style(self, widget, keyboard):
             import weakref
-            if bool(widget.property('keyboardFocus')) != keyboard:
-                widget.setProperty('keyboardFocus', keyboard)
-                widget.style().unpolish(widget)
-                widget.style().polish(widget)
-                widget.update()
+            if not _set_focus_property(widget, keyboard):
+                return False
             if keyboard:
                 self._styled_focus = weakref.ref(widget)
+            return True
 
         _events = frozenset((
             QEvent.ApplicationDeactivate, QEvent.MouseMove, QEvent.MouseButtonPress, QEvent.Wheel,
@@ -148,6 +164,8 @@ def _install_keyboard_focus_tracking():
                     from PyQt5 import sip
                     if not sip.isdeleted(previous):
                         self._set_keyboard_style(previous, False)
+                        if sip.isdeleted(widget):
+                            return True
                 self._styled_focus = lambda: None
             hovered = getattr(app, '_hovered_app_button', lambda: None)()
             if hovered is not None:
@@ -193,8 +211,8 @@ def _install_keyboard_focus_tracking():
             navigation = app._keyboard_navigation
             keyboard = (navigation.note_key_input(widget, event) if kind == QEvent.KeyPress
                         else kind == QEvent.FocusIn and navigation.keyboard)
-            self._set_keyboard_style(widget, keyboard)
-            return False
+            # A deleted receiver must not receive the original Qt event.
+            return not self._set_keyboard_style(widget, keyboard)
 
     app._button_focus_filter = ButtonFocusFilter(app)
     app.installEventFilter(app._button_focus_filter)

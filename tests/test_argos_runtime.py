@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "src"))
 
 import cache_manager  # noqa: E402
 import platform_support  # noqa: E402
@@ -68,7 +68,7 @@ class ArgosRuntimeTest(unittest.TestCase):
     def test_argos_startup_does_not_import_installed_spacy(self):
         script = "\n".join(
             [
-                f"import sys; sys.path.insert(0, {str(ROOT)!r})",
+                f"import sys; sys.path.insert(0, {str(ROOT / 'src')!r})",
                 "import translater",
                 "assert translater._ensure_argos_available(), translater.argos_unavailable_reason()",
                 "print('SPACY_LOADED=' + str('spacy' in sys.modules))",
@@ -87,7 +87,7 @@ class ArgosRuntimeTest(unittest.TestCase):
         self.assertIn("SPACY_LOADED=False", result.stdout)
 
     def test_argos_imports_without_torch_stanza_or_spacy(self):
-        script = FROZEN_ENVIRONMENT_SCRIPT.replace("__PROJECT_ROOT__", str(ROOT))
+        script = FROZEN_ENVIRONMENT_SCRIPT.replace("__PROJECT_ROOT__", str(ROOT / "src"))
         env = dict(os.environ)
         env.pop("ARGOS_CHUNK_TYPE", None)
 

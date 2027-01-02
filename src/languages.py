@@ -200,7 +200,7 @@ LANGUAGES = [
     LanguageInfo("uk", "Ukrainian", "Украинский", "UK", "flags/ua.svg", "uk-UA", "ukr"),
     LanguageInfo("tr", "Turkish", "Турецкий", "TR", "flags/tr.svg", "tr-TR", "tur"),
     LanguageInfo("nl", "Dutch", "Нидерландский", "NL", "flags/nl.svg", "nl-NL", "nld"),
-    LanguageInfo("zh", "Chinese", "Китайский", "ZH", "flags/cn.svg", "zh-CN", "chi_sim", google_code="zh-CN", mymemory_code="zh-CN"),
+    LanguageInfo("zh", "Chinese", "Китайский", "ZH", "flags/cn.svg", "zh-CN", "chi_sim", google_code="zh-CN", libre_code="zh", mymemory_code="zh-CN"),
     LanguageInfo("ja", "Japanese", "Японский", "JA", "flags/jp.svg", "ja-JP", "jpn"),
     LanguageInfo("ko", "Korean", "Корейский", "KO", "flags/kr.svg", "ko-KR", "kor"),
     LanguageInfo("ar", "Arabic", "Арабский", "AR", "flags/sa.svg", "ar-SA", "ara"),

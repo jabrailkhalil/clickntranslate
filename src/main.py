@@ -310,6 +310,7 @@ DEFAULT_CONFIG = {
     "radial_menu_seconds": 5,
     "close_result_window_on_outside_click": True,
     "ocr_join_paragraphs": True,
+    "smart_ocr_enabled": False,
     "translation_result_font_size": "medium",
     # Pause after a source edit before translating automatically. Offline
     # providers use this delay directly; online/API providers are clamped to
@@ -450,6 +451,10 @@ def merge_config_defaults(config):
         if not isinstance(merged[key], str):
             merged[key] = DEFAULT_CONFIG[key]
             missing_keys += (key,)
+    # Smart OCR has no legacy 0/1 format. Only an explicit boolean opts in.
+    if not isinstance(merged["smart_ocr_enabled"], bool):
+        merged["smart_ocr_enabled"] = DEFAULT_CONFIG["smart_ocr_enabled"]
+        missing_keys += ("smart_ocr_enabled",)
     # Older checkboxes can carry 0/1. Neither a malformed value nor the
     # string "false" should opt a user into copying or retaining text.
     for key in ("autostart", "start_minimized", "copy_translated_text", "copy_history",
@@ -11901,6 +11906,8 @@ class DarkThemeApp(QMainWindow):
             or bool(migrated_keys)
         ):
             _save_profile_if_possible(self, "profile migration")
+        from smart_ocr_config import set_preference
+        set_preference(self.config["smart_ocr_enabled"])
 
     @staticmethod
     def _probe_portable_windows_autostart(stored_autostart, stored_backend, repair_stale=True):

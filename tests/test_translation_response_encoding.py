@@ -10,7 +10,7 @@ import api_providers as api
 import cache_manager
 import translater
 from test_api_connections import config
-from test_translation_chunks import isolated_translation
+from test_translation_chunks import configured_libre, isolated_translation
 from test_translation_reconnection import _reply, _session
 
 
@@ -43,7 +43,7 @@ def _wire(engine, text, encoding='utf-8', content_type='application/json', *, gr
     ('shift_jis', 'text/plain; charset=shift_jis', '東京'),
 ])
 def test_unicode_and_explicit_legacy_charsets_reach_ui_and_cache_intact(
-        isolated_translation, monkeypatch, engine, encoding, header, expected):
+        configured_libre, monkeypatch, engine, encoding, header, expected):
     request = _session(monkeypatch, lambda *_a, **_kw: _wire(engine, expected, encoding, header))
     for _ in range(2):
         assert translater.translate_text('Source', 'en', 'fr', engine=engine) == expected
@@ -53,7 +53,7 @@ def test_unicode_and_explicit_legacy_charsets_reach_ui_and_cache_intact(
 @pytest.mark.parametrize('engine', ENGINES)
 @pytest.mark.parametrize('corruption', [b'\xff', b'\\ud800', b'\\udc00', b'\\u0000'])
 def test_damaged_text_is_not_displayed_or_reused_after_reconnection(
-        isolated_translation, monkeypatch, engine, corruption):
+        configured_libre, monkeypatch, engine, corruption):
     def broken(*args, **kwargs):
         response = _wire(engine, 'Bad[insert]text')
         response._content = response.content.replace(b'[insert]', corruption)
@@ -69,7 +69,7 @@ def test_damaged_text_is_not_displayed_or_reused_after_reconnection(
 
 @pytest.mark.parametrize('engine', ENGINES)
 def test_a_literal_replacement_character_in_valid_json_is_still_user_text(
-        isolated_translation, monkeypatch, engine):
+        configured_libre, monkeypatch, engine):
     _session(monkeypatch, lambda *_a, **_kw: _wire(engine, 'U+FFFD = �'))
     assert translater.translate_text('Source', 'en', 'fr', engine=engine) == 'U+FFFD = �'
 

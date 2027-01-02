@@ -361,6 +361,10 @@ def _is_readable_game_text(text):
     )
 
 
+def _caption_numbers(text):
+    return re.findall(r'([+\-\u2212]?)\s*(\d+(?:[.,\u066b\u066c]\d+)*)', text)
+
+
 def game_texts_are_similar(left, right, threshold=0.90):
     left = normalize_game_ocr_text(left).casefold()
     right = normalize_game_ocr_text(right).casefold()
@@ -368,10 +372,24 @@ def game_texts_are_similar(left, right, threshold=0.90):
         return False
     if left == right:
         return True
+    # A short vowel substitution can change the word even in a long
+    # caption. Keep the usual jitter tolerance for a missing mark.
+    if re.search(r'[\u064e-\u0650\u0652]', left):
+        first = unicodedata.normalize("NFC", left)
+        second = unicodedata.normalize("NFC", right)
+        if first == second:
+            return True
+        # Match the underlying letters even if OCR dropped punctuation or
+        # another mark. NFC may put shadda before sukun or after a vowel.
+        units = r'(\w)\u0651?([\u064e-\u0650\u0652]?)'
+        for a, b in zip(re.finditer(units, first), re.finditer(units, second)):
+            if a[1] != b[1]:
+                break
+            if a[2] and b[2] and a[2] != b[2]:
+                return False
     # A counter, price or signed value can change only one glyph while the
     # surrounding dialogue remains almost identical.
-    numbers = r'([+\-\u2212]?)\s*(\d+(?:[.,\u066b\u066c]\d+)*)'
-    if re.findall(numbers, left) != re.findall(numbers, right):
+    if _caption_numbers(left) != _caption_numbers(right):
         return False
     return difflib.SequenceMatcher(None, left, right).ratio() >= float(threshold)
 
@@ -395,23 +413,122 @@ def game_frame_fingerprint(image, width=96, height=48):
     return b''.join(pixels[y * stride:y * stride + width] for y in range(height))
 
 
-def game_frames_are_different(previous, current, threshold=4.0):
+_FRAME_SAME, _FRAME_DETAIL, _FRAME_CHANGED = range(3)
+
+
+def _region_change(previous, current, threshold=4.0):
     if not previous or not current or len(previous) != len(current):
-        return True
+        return _FRAME_CHANGED
     if previous == current:
-        return 0.0 >= float(threshold)
-    # Scrolling a text column can change only a small part of a mostly blank
-    # window. Do not dilute its changed letters into the whole-screen average.
-    remaining = max(3, round(len(current) * 0.005))
-    total = 0
-    for a, b in zip(previous, current):
-        difference = abs(a - b)
-        total += difference
-        if difference >= 16:
-            remaining -= 1
-            if not remaining:
-                return True
-    return total / len(current) >= float(threshold)
+        return _FRAME_CHANGED if 0.0 >= float(threshold) else _FRAME_SAME
+    # A moved accent can fall well below the mean and the 0.5% area test.
+    # Work on the existing packed thumbnail only. Skip unchanged rows, and
+    # retain the old area/mean rule for arbitrary sample sizes.
+    region = len(current) == 96 * 48 and isinstance(current, bytes) and isinstance(previous, bytes)
+    width = 96 if region else len(current)
+    required = max(3, round(len(current) * 0.005))
+    total = strong = ink_delta = 0
+    top, bottom = len(current), -1
+    left, right = width, -1
+    brightest = darkest = 0
+    bright_x = bright_y = dark_x = dark_y = 0
+    for start in range(0, len(current), width):
+        old = previous[start:start + width]
+        new = current[start:start + width]
+        if old == new:
+            continue
+        for x, (a, b) in enumerate(zip(old, new)):
+            difference = abs(a - b)
+            total += difference
+            if difference >= 16:
+                strong += 1
+                if strong >= required:
+                    return _FRAME_CHANGED
+                ink_delta += b - a
+                if start < top:
+                    top = start
+                bottom = start
+                if x < left:
+                    left = x
+                if x > right:
+                    right = x
+                if b - a > brightest:
+                    brightest = b - a
+                    bright_x, bright_y = x, start
+                if a - b > darkest:
+                    darkest = a - b
+                    dark_x, dark_y = x, start
+    # A stroke moving up or down leaves both a light and a dark trace
+    # in a narrow band. A blinking caret, a few specks or a slight fade
+    # are not sufficient evidence for another (possibly paid) OCR request.
+    if total / len(current) >= float(threshold):
+        return _FRAME_CHANGED
+    if region and strong >= 4 and right - left < 8 and min(brightest, darkest) >= 24:
+        dy = abs(bright_y - dark_y) // width
+        if dy >= 3 and dy > abs(bright_x - dark_x):
+            return _FRAME_DETAIL
+        # A fatha and a damma can both be above a letter. Look for an
+        # increase/decrease in ink in the same tiny patch. A rigid nudge
+        # usually moves as much ink out as it moves in.
+        if right - left < 5 and bottom - top < 7 * width and abs(ink_delta) >= 160:
+            return _FRAME_DETAIL
+    return _FRAME_SAME
+
+
+def _smart_live_size(width, height):
+    """Admit a wider status row only when it is also very short."""
+    return (0 < height <= 170 and 0 < width <= 800) or (0 < height <= 48 and 800 < width <= 1200)
+
+
+def _smart_live_enabled():
+    if sys.platform != 'win32':
+        return False
+    from ocr import _smart_ocr_enabled
+    from smart_ocr_config import enabled
+    return _smart_ocr_enabled() and enabled(os.environ.get('CLICKNTRANSLATE_SMART_LIVE_OCR') == '1')
+
+
+def _local_caption_sample(image):
+    # A single digit can vanish entirely from the ordinary 96x48 thumbnail.
+    # Limit storage to 96 KiB and never pass the thumbnail to recognition.
+    w, h = min(512, image.width()), min(192, image.height())
+    return (w, h, game_frame_fingerprint(image, w, h))
+
+
+def _local_edit(before, after, *, ignore_caret=False):
+    if (not before or not after or before[:2] != after[:2] or before[2] == after[2]
+            or len(before[2]) != before[0] * before[1] or len(after[2]) != len(before[2])):
+        return False
+    from PIL import Image, ImageChops
+    old = Image.frombytes('L', before[:2], before[2])
+    new = Image.frombytes('L', after[:2], after[2])
+    # Ignore tiny intensity noise and distant, scattered animation.
+    changed = ImageChops.difference(old, new).point([0] * 24 + [255] * 232)
+    bounds = changed.getbbox()
+    if not bounds:
+        return False
+    x, y, right, bottom = bounds
+    width, height = right - x, bottom - y
+    if width > 64 or height > 64:
+        return False
+    count = changed.crop(bounds).histogram()[255]
+    # One narrow, solid bar often blinks beside an unchanged line. A dot
+    # or a displaced accent has a different extent or separated strokes.
+    if ignore_caret and width <= 3 and height >= 6 and count == width * height:
+        # A seven-segment digit can also gain one upright stroke. Preserve
+        # connected strokes even before the first counter has been read.
+        pad = max(3, height // 3)
+        nearby = (max(0, x - pad), max(0, y - pad),
+                  min(old.width, right + pad), min(old.height, bottom + pad))
+        for plane in (old, new):
+            low, high = plane.crop(nearby).getextrema()
+            if high - low < 24:
+                return False
+    return count >= 3
+
+
+def game_frames_are_different(previous, current, threshold=4.0):
+    return _region_change(previous, current, threshold) != _FRAME_SAME
 
 
 def _foreground_window():
@@ -610,6 +727,11 @@ def _deliver_game_translation(owner_ref, revision, *values):
 
 def _discard_game_translation(overlay):
     """Release queued capacity now; an in-flight call still observes its event."""
+    if hasattr(overlay, '_caption_sample'):
+        overlay._caption_sample = None
+        if str(overlay.config.get('translator_engine', '')).casefold() == 'argos':
+            from argos_live import release
+            release()
     if overlay._translation_cancel is not None:
         overlay._translation_cancel.set()
     task = getattr(overlay, '_queued_translation', None)
@@ -634,6 +756,16 @@ def _cancel_game_session(overlay):
                 worker.cancel() if hasattr(worker, 'cancel') else worker.requestInterruption()
             except RuntimeError:
                 pass
+
+
+def _cloud_frame_for_reuse(worker, result, *, empty):
+    """Keep only the key until two reads of this exact request find no visible text."""
+    key = getattr(worker, 'frame_key', None)
+    if key is None:
+        return None
+    if empty and not worker.same_frame:
+        result = None
+    return key, result
 
 
 def _back_off_cloud_ocr(overlay):
@@ -1345,7 +1477,10 @@ class GameTranslationOverlay(QtWidgets.QWidget):
         self._workers = set()
         self._revision = 0
         self._last_frame = ()
-        self._last_api_frame = None
+        self._caption_sample = None
+        self._pending_detail = None
+        self._last_api_frame = self._last_api_request = None
+        self._alternate_api_frame = None
         self._unchanged_ticks = 0
         self._last_source_text = ""
         self._similar_source_text = ""
@@ -1624,7 +1759,10 @@ class GameTranslationOverlay(QtWidgets.QWidget):
         self._update_capture_shape()
 
     def _discard_source(self):
-        self._last_api_frame = None
+        self._pending_detail = None
+        self._last_api_frame = self._last_api_request = None
+        self._alternate_api_frame = None
+        self._empty_ocr_frames = 0
         self._caption_deadline.stop()
         self.card.hide()
         self._last_source_text = ''
@@ -1712,23 +1850,56 @@ class GameTranslationOverlay(QtWidgets.QWidget):
 
     def _process_frame(self, qimage):
         fingerprint = game_frame_fingerprint(qimage)
-        changed = game_frames_are_different(self._last_frame, fingerprint)
+        level = _region_change(self._last_frame, fingerprint)
+        primary_level = level
+        sample = None
+        # The second signature is strictly local. It must not cause another
+        # paid API call or spend resources on extra screen grabs.
+        translator = str(self.config.get('translator_engine', '')).casefold()
+        detailed = translator in ('argos', 'hymt') and _smart_live_enabled()
+        if ((translator == 'argos' or (detailed and translator == 'hymt'))
+                and str(self.config.get('ocr_engine', '')).casefold() in
+                {'windows', 'rapidocr', 'tesseract', 'easyocr', 'apple vision'}
+                and not qimage.isNull()):
+            sample = _local_caption_sample(qimage)
+            if level == _FRAME_SAME and self._caption_sample != sample:
+                counter = bool(_caption_numbers(self._last_source_text))
+                if _local_edit(self._caption_sample, sample, ignore_caret=detailed and not counter):
+                    level = _FRAME_CHANGED if counter else _FRAME_DETAIL
+        # Hy-MT's extra sample can request an earlier read, but must not
+        # replace the reference used by the regular coarse detector. Otherwise
+        # two small increments can each fall below its change threshold.
+        supplemental = detailed and translator == 'hymt' and primary_level == _FRAME_SAME
+        detail = sample if sample is not None else fingerprint
+        if translator == 'hymt' and primary_level == _FRAME_DETAIL:
+            detail = fingerprint
+        # One more sample only for faint details. Never start a second
+        # timer, defer a scene change or postpone the regular refresh.
+        changed = level == _FRAME_CHANGED or (
+            level == _FRAME_DETAIL and detail == self._pending_detail)
         # A second compositor read for a paired output may stop or move the
         # session. Decide whether OCR is due, but commit the tick only after it.
-        scan = (changed or self._empty_ocr_frames == 1
-                or self._unchanged_ticks + 1 >= max(2, round(10000 / self.interval_ms)))
+        due = (self._empty_ocr_frames == 1
+               or self._unchanged_ticks + 1 >= max(2, round(10000 / self.interval_ms)))
+        scan = changed or due
         if platform_support.IS_WINDOWS:
             if not self._prepare_windows_background(qimage, scan=scan):
                 return
             if not self.card.isHidden():
                 self.update()
+        self._pending_detail = detail if level == _FRAME_DETAIL and not scan else None
         if not scan:
             self._unchanged_ticks += 1
             self._set_status('waiting')
             return
-        self._unchanged_ticks = 0
-        self._last_frame = fingerprint
-        self._ocr_frame_changed = changed
+        if supplemental and not due:
+            self._unchanged_ticks += 1
+        else:
+            self._unchanged_ticks = 0
+            self._last_frame = fingerprint
+        self._caption_sample = sample
+        self._ocr_frame_changed = level != _FRAME_SAME
+        self._ocr_is_detail = level == _FRAME_DETAIL
         self._set_status('scanning')
         self._start_ocr(qimage)
 
@@ -1759,9 +1930,14 @@ class GameTranslationOverlay(QtWidgets.QWidget):
             worker = ApiOCRWorker(api_provider, _qimage_to_pil_rgb(qimage),
                                   self.source_language, direct_target, self.config)
             worker.live_region = True
-            if not getattr(self, '_ocr_frame_changed', True):
+            # Blink cycles can advance even at the periodic idle check.
+            # Only pass two trusted results within a scene. The worker
+            # verifies every RGB pixel and the full request identity.
+            if not getattr(self, '_ocr_frame_changed', True) or getattr(self, '_ocr_is_detail', False):
                 worker.previous_frame = self._last_api_frame
-            self._last_api_frame = None
+                if self._last_api_frame is not None and not self._empty_ocr_frames:
+                    worker.alternate_frame = self._alternate_api_frame
+            self._last_api_frame = self._alternate_api_frame = None
         elif engine.lower() == "windows":
             variants = _prepare_game_ocr_variants(qimage, windows_ocr=True)
         else:
@@ -1805,6 +1981,16 @@ class GameTranslationOverlay(QtWidgets.QWidget):
         self._active_ocr_worker = worker
         self._workers.add(worker)
         worker.join_paragraphs = self.config.get('ocr_join_paragraphs', True) is True
+        if (engine.lower() == 'rapidocr' and self.source_language == 'en'
+                and _smart_live_enabled()
+                and _smart_live_size(qimage.width(), qimage.height())):
+            from smart_ocr_live import ReviewBudget
+            budget = getattr(self, '_smart_review_budget', None)
+            if budget is None:
+                self._smart_review_budget = budget = ReviewBudget()
+            if budget.allow():
+                worker.smart_budget = budget
+                worker.smart_image = QtGui.QImage(qimage)
         if api_provider:
             _connect_game_worker_result(self, worker, worker.result_ready, '_on_api_ocr_result', 'ocr')
             _connect_game_worker_result(self, worker, worker.failed, '_on_api_ocr_error', 'ocr')
@@ -1821,26 +2007,33 @@ class GameTranslationOverlay(QtWidgets.QWidget):
     @QtCore.pyqtSlot(object)
     def _on_api_ocr_result(self, result):
         worker = self._active_ocr_worker
-        self._consume_ocr_result(result.source, result.translation)
-        # A first empty read or an uncertain glyph needs independent
-        # confirmation. Never cache an error, a cancelled job or an image.
         key = getattr(worker, 'frame_key', None)
+        request = key[0] if key else None
+        self._consume_ocr_result(result.source, result.translation,
+                                 request_changed=request != self._last_api_request)
         if (key and worker is self._active_ocr_worker and not self._closed and not self.paused
-                and not self._target_suspended and not self._similar_source_text
-                and self._empty_ocr_frames != 1):
-            self._last_api_frame = (key, result)
+                and not self._target_suspended and not self._similar_source_text):
+            if not self._empty_ocr_frames and request == self._last_api_request:
+                self._alternate_api_frame = getattr(worker, 'alternate_frame', None)
+            self._last_api_request = request
+            self._last_api_frame = _cloud_frame_for_reuse(worker, result, empty=self._empty_ocr_frames > 0)
 
     @QtCore.pyqtSlot(str)
     def _on_api_ocr_error(self, error):
         if self._closed or self.paused or not _game_target_available(self):
             return
         from styled_dialogs import tooltip_text
+        self._alternate_api_frame = None
         if _back_off_cloud_ocr(self) or getattr(self, '_ocr_frame_changed', False):
             self._discard_source()
+        elif self._empty_ocr_frames == 1:
+            # The fast confirmation was spent. A failed request must not
+            # resubmit the same image on every tick until the service recovers.
+            self._empty_ocr_frames = 0
         self._set_status("ocr_error", active=False)
         self.status_label.setToolTip(tooltip_text(error))
 
-    def _consume_ocr_result(self, text, translated=None):
+    def _consume_ocr_result(self, text, translated=None, *, request_changed=False):
         if self._closed or self.paused or not _game_target_available(self):
             return
         self._has_ocr_source = True
@@ -1869,7 +2062,7 @@ class GameTranslationOverlay(QtWidgets.QWidget):
             # A vision model may translate the same label differently in a
             # new scene. Reuse its answer without requesting a second pass.
             # Ignore rephrasing on idle refreshes and keep duplicate history out.
-            changed = after_gap or getattr(self, '_ocr_frame_changed', False)
+            changed = request_changed or after_gap or getattr(self, '_ocr_frame_changed', False)
             answer = str(translated or '').strip()
             if not changed or not answer or answer == self.translation_label.text().strip():
                 self._similar_source_text = ''
@@ -1887,8 +2080,14 @@ class GameTranslationOverlay(QtWidgets.QWidget):
         self._similar_source_text = ''
         self._last_source_text = normalized
         if (self._has_shown_translation and not self.card.isHidden()
-                and self.translation_label.text() and not self._caption_deadline.isActive()):
-            self._caption_deadline.start()
+                and self.translation_label.text()):
+            # Never keep a known obsolete score, price or countdown on screen
+            # while waiting for the replacement. Compare with the displayed
+            # caption, not an intermediate request that never became visible.
+            if _caption_numbers(self.original_label.text()) != _caption_numbers(normalized):
+                self._expire_caption()
+            elif not self._caption_deadline.isActive():
+                self._caption_deadline.start()
         if translated is None:
             self._start_translation(normalized)
         else:
@@ -1935,6 +2134,7 @@ class GameTranslationOverlay(QtWidgets.QWidget):
                     target,
                     engine=engine, request_config=request_config,
                     cancel_callback=cancelled.is_set,
+                    **({'live_region': True} if str(engine).casefold() == 'argos' else {}),
                 )
                 _deliver_game_translation(owner_ref, revision, source_text, str(translated or ""), "")
             except Exception as exc:
@@ -2002,8 +2202,11 @@ class GameTranslationOverlay(QtWidgets.QWidget):
             if self._caption_deadline.isActive():
                 self._expire_caption()
             _cancel_game_session(self)
-            self._last_api_frame = None
+            self._last_api_frame = self._last_api_request = None
+            self._alternate_api_frame = None
+            self._empty_ocr_frames = 0
             self._last_frame = ()
+            self._pending_detail = None
             self._last_source_text = ''
             self._similar_source_text = ''
             self._pending_source_text = ''
@@ -2048,7 +2251,10 @@ class GameTranslationOverlay(QtWidgets.QWidget):
         self._timer.stop()
         self._caption_deadline.stop()
         self._closed = True
-        self._last_api_frame = None
+        self._last_frame = ()
+        self._pending_detail = None
+        self._last_api_frame = self._last_api_request = None
+        self._alternate_api_frame = None
         self._source_frame = QtGui.QImage()
         from ocr_readiness import end_activity
         end_activity(f'game-region:{id(self)}')
@@ -2617,10 +2823,8 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
         now = time.monotonic()
         self._live.observe(grouped, now, translations=visible_translations)
         # Preserve the frame's individual boxes and their translations together.
-        # An empty first read still needs one independent confirmation.
-        key = getattr(self._active_ocr_worker, 'frame_key', None)
-        if key and (grouped or (not lines and self._empty_ocr_frames)):
-            self._last_api_frame = (key, lines)
+        # A layout containing only filtered noise is also visually empty.
+        self._last_api_frame = _cloud_frame_for_reuse(self._active_ocr_worker, lines, empty=not grouped)
         if not grouped:
             self._empty_ocr_frames += 1
             self._last_layout_signature = ()

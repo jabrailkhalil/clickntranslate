@@ -11781,6 +11781,9 @@ class SettingsWindow(QWidget, HotkeyBindings):
             self._restore_setting_control(key, previous)
             return False
         _invalidate_main_config_cache()
+        if key == 'smart_ocr_enabled':
+            from smart_ocr_config import set_preference
+            set_preference(value is True)
         if key == 'translator_engine':
             retire = getattr(self.parent, '_retire_main_translation_if_changed', None)
             if callable(retire):
@@ -12316,6 +12319,8 @@ class SettingsWindow(QWidget, HotkeyBindings):
                 for name, value in previous.items():
                     setattr(self.parent, name, value)
                 raise
+            from smart_ocr_config import set_preference
+            set_preference(self.parent.config.get("smart_ocr_enabled"))
             yield 'settings'
             app = QApplication.instance()
             if app is not None:
@@ -19171,6 +19176,8 @@ finally {
         previous_autostart = bool(getattr(self.parent, 'autostart', False))
         requested_autostart = bool(default_config['autostart'])
         self.parent.config = default_config
+        from smart_ocr_config import set_preference
+        set_preference(default_config.get("smart_ocr_enabled"))
         app = QApplication.instance()
         if app is not None:
             app.setProperty(

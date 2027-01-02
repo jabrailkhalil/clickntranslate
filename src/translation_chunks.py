@@ -28,9 +28,9 @@ _PARAGRAPH_END = re.compile(r'(?:\r?\n[ \t]*){2,}')
 # the budget plus one lookahead character. OCR noise often has neither.
 _POSSIBLE_BOUNDARY = re.compile(r'[\s。！？…]')
 # Match punctuation before testing its predecessor, letting the regex engine
-# skip ordinary letters. Only start at the first mark in an ASCII run so a
+# skip ordinary letters. Only start at the first mark in a punctuation run so a
 # missing terminator cannot trigger a quadratic retry on OCR noise.
-_SENTENCE_END = re.compile(r'(?:[.!?](?<![.!?][.!?])[.!?]*["\'”’»)\]]*(?:\s+|$)|[。！？…]+["\'”’»)\]]*\s*)')
+_SENTENCE_END = re.compile(r'(?:[.!?؟](?<![.!?؟][.!?؟])[.!?؟]*["\'”’»)\]]*(?:\s+|$)|[。！？…]+["\'”’»)\]]*\s*)')
 _ABBREVIATIONS = {
     'mr', 'mrs', 'ms', 'dr', 'prof', 'sr', 'jr', 'st', 'vs', 'etc',
     'e.g', 'i.e', 'т.д', 'т.п', 'т.е', 'т.к', 'г', 'ул', 'д', 'стр', 'рис',

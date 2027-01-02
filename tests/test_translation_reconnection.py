@@ -11,7 +11,7 @@ import api_providers as api
 import document_translation as documents
 import translater
 from test_api_document_failures import api_config, response as api_response
-from test_translation_chunks import isolated_translation
+from test_translation_chunks import configured_libre, isolated_translation
 
 
 def _reply(status, payload=None):
@@ -32,7 +32,7 @@ def _session(monkeypatch, operation):
 @pytest.mark.parametrize('engine', ['google', 'mymemory', 'lingva', 'libretranslate'])
 @pytest.mark.parametrize('failure', ['timeout', 'connection', 'denied'])
 def test_transport_diagnostics_do_not_repeat_source_or_url_and_next_operation_can_recover(
-        isolated_translation, monkeypatch, engine, failure):
+        configured_libre, monkeypatch, engine, failure):
     state = {'down': True}
 
     def call(*args, **kwargs):

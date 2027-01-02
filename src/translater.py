@@ -37,9 +37,9 @@ _argos_import_error = None
 # stubbed and every Argos sentencizer is replaced by _SentenceSplitter below.
 ARGOS_DEFAULT_CHUNK_TYPE = "MINISBD"
 
-# Sentence end punctuation, including CJK forms, plus closing quotes/brackets.
+# Match only the start of a punctuation run, even in long, noisy OCR text.
 # The trailing whitespace is the delimiter; punctuation remains in the sentence.
-_SENTENCE_END_RE = re.compile(r"[.!?…。！？]+[\"'”’»)\]]*(?:\s+|$)")
+_SENTENCE_END_RE = re.compile(r"(?<![.!?؟…。！？])[.!?؟…。！？]+[\"'”’»)\]]*(?:\s+|$)")
 _MAX_SENTENCE_CHARS = 250
 _MODULE_NOT_LOADED = object()
 
@@ -68,14 +68,14 @@ def split_sentences(text):
 
     for part in parts or [text]:
         part = part.strip()
-        while len(part) > _MAX_SENTENCE_CHARS:
-            # Unpunctuated text still has to be cut, or the model degrades badly.
-            cut = part.rfind(" ", 0, _MAX_SENTENCE_CHARS)
-            if cut <= 0:
-                cut = _MAX_SENTENCE_CHARS
-            sentences.append(part[:cut].strip())
-            part = part[cut:].strip()
-        if part:
+        if len(part) > _MAX_SENTENCE_CHARS:
+            # The model's shorter sentence limit needs the same protection
+            # against splitting a letter from its marks as the request limit.
+            for piece in split_text(part, max_chars=_MAX_SENTENCE_CHARS):
+                piece = piece.strip()
+                if piece:
+                    sentences.append(piece)
+        elif part:
             sentences.append(part)
     return sentences or [text.strip()]
 
@@ -1221,8 +1221,20 @@ def _run_argos_worker_request(
         _cache._bound_identities['argos'] = _argos_cache_identity(runtime)
     from component_catalog import component_store_path
     from component_store import ComponentStore
-    with (ComponentStore(component_store_path()).lease(runtime['receipt']['generation'])
-          if runtime else nullcontext()):
+    store = ComponentStore(component_store_path()) if runtime else None
+    with (store.lease(runtime['receipt']['generation']) if runtime else nullcontext()):
+        if (runtime and getattr(_cache, 'live_region', False) is True
+                and request.get('action') == 'translate' and not request.get('allow_install')
+                and not (status_callback or partial_callback or progress_callback or chunk_callback)):
+            from argos_live import translate
+            from native_worker_client import WorkerCancelled
+            try:
+                reply = translate(runtime, store, request, cancel_callback, timeout)
+            except WorkerCancelled as exc:
+                raise TranslationCancelledError('Translation canceled') from exc
+            _check_translation_cancelled(cancel_callback)
+            if reply is not None:
+                return reply
         return _run_argos_worker_request_inner(request, status_callback, progress_callback,
             cancel_callback, timeout, partial_callback, runtime,
             **({'_worker_path': legacy_path} if legacy_path is not None else {}),
@@ -1721,15 +1733,44 @@ def _check_translation_cancelled(callback):
         raise TranslationCancelledError('Translation canceled')
 
 
+def _libretranslate_setup_message(lang):
+    from engine_center import text as center_text
+    from settings_sections import PAGE_APPLICATION, page_caption
+
+    messages = {
+        'en': 'Open {path} in Settings and save your server address or API key.',
+        'ru': 'Откройте в настройках «{path}» и сохраните адрес своего сервера или API-ключ.',
+        'es': 'Abre {path} en Ajustes y guarda la dirección de tu servidor o la clave API.',
+        'de': 'Öffne in den Einstellungen „{path}“ und speichere deine Serveradresse oder deinen API-Schlüssel.',
+        'fr': 'Dans les paramètres, ouvrez « {path} » et enregistrez l’adresse de votre serveur ou votre clé API.',
+        'zh': '请在设置中打开“{path}”，保存自己的服务器地址或 API 密钥。',
+        'pt': 'Nas configurações, abra {path} e salve o endereço do seu servidor ou a chave de API.',
+        'it': 'Nelle impostazioni, apri {path} e salva l’indirizzo del tuo server o la chiave API.',
+        'ar': 'افتح «{path}» في الإعدادات واحفظ عنوان خادمك أو مفتاح API.',
+        'tr': 'Ayarlarda {path} bölümünü açıp kendi sunucunuzun adresini veya API anahtarınızı kaydedin.',
+        'hi': 'सेटिंग में {path} खोलें और अपने सर्वर का पता या API कुंजी सहेजें।',
+        'id': 'Buka {path} di pengaturan dan simpan alamat server Anda atau kunci API.',
+    }
+    arrow = ' ← ' if lang == 'ar' else ' → '
+    path = arrow.join((page_caption(lang, PAGE_APPLICATION), center_text(lang, 'title'), 'API', 'LibreTranslate'))
+    return messages.get(lang, messages['en']).format(path=path)
+
+
 def _libretranslate_server(config=None):
+    from api_providers import BY_KEY, profile, credential
     key = os.environ.get('CLICKNTRANSLATE_LIBRETRANSLATE_API_KEY', '').strip()
     url = os.environ.get('CLICKNTRANSLATE_LIBRETRANSLATE_URL', '').strip().rstrip('/')
     config = get_cached_translator_config() if config is None else config
-    if not url and config.get('api_providers', {}).get('libretranslate'):
-        from api_providers import profile, credential
-        item = profile('libretranslate', config)
-        return item['url'], key or credential('libretranslate', config)
-    return url or ('https://libretranslate.com' if key else 'https://translate.disroot.org'), key
+    profiles = config.get('api_providers')
+    if not url and isinstance(profiles, dict) and profiles.get('libretranslate'):
+        url = profile('libretranslate', config)['url']
+        key = key or credential('libretranslate', config)
+    # Disroot retired its service. Never pick a new recipient for the user's text.
+    # A user-selected server can allow keyless access. The managed one cannot.
+    managed = BY_KEY['libretranslate'].url
+    if not key and url in ('', managed):
+        raise RuntimeError(_libretranslate_setup_message(config.get('interface_language', 'en')))
+    return url or managed, key
 
 
 def _translation_history_enabled(config):
@@ -1851,6 +1892,7 @@ def translate_text(
     _context=None,
     *,
     request_config=None,
+    live_region=False,
 ):
     """Translate with the selected engine; failures never change providers."""
     config = _context.config if _context is not None else request_config
@@ -1865,6 +1907,8 @@ def translate_text(
 
     # Check translation cache first
     cache = _context or _TranslationCache(source_code, target_code, config=config)
+    if live_region and engine == 'argos' and _context is None:
+        cache.live_region = True
     cached = cache.get(text, engine)
     if cached:
         print(f"Using cached translation ({len(text)} chars)")
@@ -1985,8 +2029,19 @@ def _translation_json(response):
         raise ValueError('The provider returned invalid JSON.') from None
 
 
+def _google_json(response):
+    _translation_http('Google', response.raise_for_status)
+    # Requests considers redirects and partial content successful. Neither
+    # represents a complete translation from the selected endpoint.
+    if response.status_code != 200:
+        error = RuntimeError(f'Google: HTTP {response.status_code}')
+        error.status_code = response.status_code
+        raise error
+    return _translation_json(response)
+
+
 def _google_translate_chunk(text, source_code, target_code, *, cancel_callback=None, rejected=None):
-    """Translate a single chunk via Google API."""
+    """Translate one chunk using Google's unofficial public endpoints."""
     url = 'https://translate.googleapis.com/translate_a/single'
     source_api = translator_api_code(source_code, "google")
     target_api = translator_api_code(target_code, "google")
@@ -1998,17 +2053,19 @@ def _google_translate_chunk(text, source_code, target_code, *, cancel_callback=N
         'q': text,
     }
     session = _get_http_session()
-    r = (None if rejected and url in rejected else
-         _translation_http('Google', session.get, url, params=params, timeout=10))
+    from service_routes import current
+    dictionary_only = current().google == 'dictionary'
+    r = (None if dictionary_only or (rejected and url in rejected) else
+         _translation_http('Google', session.get, url, params=params, timeout=10, allow_redirects=False))
 
     # Google occasionally rate-limits the public ``gtx`` endpoint by IP even
     # for a single short request.  Keep the selected provider as Google and
     # retry through the endpoint used by Google's dictionary extension.  This
-    # is deliberately limited to 429: other failures remain visible instead of
-    # silently changing the behaviour selected by the user.
+    # retry is deliberately limited to 429. A signed incident policy can also
+    # select the dictionary endpoint directly, within the same provider.
     if r is None or r.status_code == 429:
         _check_translation_cancelled(cancel_callback)
-        if rejected is not None:
+        if not dictionary_only and rejected is not None:
             rejected[url] = 429
         fallback_url = 'https://clients5.google.com/translate_a/t'
         fallback_params = {
@@ -2017,9 +2074,9 @@ def _google_translate_chunk(text, source_code, target_code, *, cancel_callback=N
             'tl': target_api,
             'q': text,
         }
-        fallback = _translation_http('Google', session.get, fallback_url, params=fallback_params, timeout=10)
-        _translation_http('Google', fallback.raise_for_status)
-        fallback_data = _translation_json(fallback)
+        fallback = _translation_http('Google', session.get, fallback_url, params=fallback_params,
+                                     timeout=10, allow_redirects=False)
+        fallback_data = _google_json(fallback)
         # With sl=auto this endpoint returns [[translation, detected_language]]
         # rather than [translation]. Keep detection on Google's side and never
         # accidentally display the detected-language metadata as translated text.
@@ -2034,15 +2091,14 @@ def _google_translate_chunk(text, source_code, target_code, *, cancel_callback=N
             return _validated_translation(fallback_data[0][0], 'Google')
         if (
             isinstance(fallback_data, list)
-            and fallback_data
+            and len(fallback_data) == 1
             and isinstance(fallback_data[0], str)
             and fallback_data[0]
         ):
             return _validated_translation(fallback_data[0], 'Google')
         raise ValueError("Google fallback returned an unexpected response")
 
-    _translation_http('Google', r.raise_for_status)
-    data = _translation_json(r)
+    data = _google_json(r)
     if not isinstance(data, list) or not data or not isinstance(data[0], list):
         raise ValueError("Google returned an unexpected response")
     segments = [seg[0] for seg in data[0] if isinstance(seg, list) and seg and isinstance(seg[0], str)]
@@ -2167,16 +2223,21 @@ def lingva_translate(text, source_code, target_code, *, cancel_callback=None, _c
         cache=_cache, engine='lingva', cancel_callback=cancel_callback, partial_callback=partial_callback)
 
 
+def _lingva_public_instances():
+    from service_routes import current
+    # Only existing keyless instances are eligible for a preference update.
+    addresses = {'vercel': 'https://lingva.vercel.app',
+                 'plausibility': 'https://translate.plausibility.cloud'}
+    return tuple(addresses[k] for k in current().lingva)
+
+
 def _lingva_translate_chunk(text, source_code, target_code, *, cancel_callback=None, rejected=None):
     """Translate through the public Lingva APIs."""
-    # Список публичных инстансов Lingva
-    instances = [
-        # Try another instance of the selected provider on failure. lingva.ml
-        # is intentionally excluded: it returned HTTP 200 while echoing the
-        # original sentences instead of translating them (2026-09-19).
-        'https://lingva.vercel.app',
-        'https://translate.plausibility.cloud',
-    ]
+    instances = _lingva_public_instances()
+    if not instances:
+        from engine_center import text as center_text
+        lang = get_cached_translator_config().get('interface_language', 'en')
+        raise RuntimeError('Lingva — ' + center_text(lang, 'failed'))
     session = _get_http_session()
     last_error = None
     source_api = translator_api_code(source_code, "lingva")
@@ -2197,7 +2258,7 @@ def _lingva_translate_chunk(text, source_code, target_code, *, cancel_callback=N
                 r = _translation_http('Lingva', session.post, base_url + '/api/graphql', json={
                     'query': query,
                     'variables': {'source': source_api, 'target': target_api, 'text': text},
-                }, timeout=8)
+                }, timeout=8, allow_redirects=False)
                 if r.status_code == 200:
                     data = _translation_json(r)
                     if data.get('errors'):
@@ -2207,7 +2268,7 @@ def _lingva_translate_chunk(text, source_code, target_code, *, cancel_callback=N
             else:
                 encoded_text = requests.utils.quote(text, safe='')
                 url = f'{base_url}/api/v1/{source_api}/{target_api}/{encoded_text}'
-                r = _translation_http('Lingva', session.get, url, timeout=8)
+                r = _translation_http('Lingva', session.get, url, timeout=8, allow_redirects=False)
             if r.status_code == 200:
                 data = _translation_json(r)
                 return _validated_translation(data.get('translation'), 'Lingva')
@@ -2230,6 +2291,9 @@ def _lingva_translate_chunk(text, source_code, target_code, *, cancel_callback=N
     raise error
 
 def libretranslate(text, source_code, target_code, *, cancel_callback=None, _cache=None, partial_callback=None):
+    _check_translation_cancelled(cancel_callback)
+    if not text.strip():
+        return text
     connection = _cache.libre_connection() if _cache is not None else _libretranslate_server()
     return _translate_chunks(text, PROVIDER_BYTE_LIMITS['libretranslate'], lambda chunk: _libretranslate_chunk(chunk, source_code, target_code, connection=connection),
         cache=_cache, engine='libretranslate', cancel_callback=cancel_callback, partial_callback=partial_callback)
@@ -2260,11 +2324,10 @@ def _libretranslate_request(text, source_code, target_code, *, connection=None):
         'target': translator_api_code(target_code, 'libretranslate'),
         'format': 'text',
     }
-    request_options = {'json': payload, 'timeout': 10}
     if api_key:
         payload['api_key'] = api_key
-        request_options['allow_redirects'] = False
-    response = _translation_http('LibreTranslate', session.post, server + '/translate', **request_options)
+    response = _translation_http('LibreTranslate', session.post, server + '/translate',
+                                 json=payload, timeout=10, allow_redirects=False)
     if response.status_code != 200:
         message = f'LibreTranslate: {_server_error_message(response)}'
         if isinstance(text, list) and response.status_code in (400, 413, 422):

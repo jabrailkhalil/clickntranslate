@@ -5,6 +5,7 @@ expires itself after five idle minutes; active workflows can pin it. Older
 component adapters continue to use the cancellable one-shot path.
 """
 import atexit
+from contextlib import contextmanager
 import json
 import os
 import queue
@@ -45,6 +46,26 @@ class NativeWorkerClient:
         self._has_model = False
         self._activity_lock = threading.Lock()
         self._activities = {}
+        self._selection = threading.local()
+        self._temporary_owner = None
+
+    @contextmanager
+    def selection(self):
+        """Share a model between passes of one capture, never preload it."""
+        previous = getattr(self._selection, 'owner', None)
+        owner = self._selection.owner = object()
+        try:
+            yield
+        finally:
+            self._selection.owner = previous
+            # A concurrent request owns the lock and can take over the model.
+            # The child has its own short expiry if the lock is unavailable.
+            if self._lock.acquire(blocking=False):
+                try:
+                    if self._temporary_owner is owner:
+                        self._stop()
+                finally:
+                    self._lock.release()
 
     def activity(self, owner, engine=None):
         """Update ownership without I/O, threads, or loading any model."""
@@ -84,6 +105,7 @@ class NativeWorkerClient:
                 self._stop()
 
     def _stop(self):
+        self._temporary_owner = None
         process, self._process = self._process, None
         self._identity = None
         self._engine = None
@@ -183,7 +205,7 @@ class NativeWorkerClient:
 
     def request(self, command, identity, request_path, *, environment=None, timeout=1800, cancel=None,
                 fallback_for_other_model=False, on_exit=None, engine=None, prepare_only=False,
-                background=False):
+                background=False, reuse_only=False):
         # At most one active model. Waiters retain no processes or decoded
         # model copies; cancellation works while waiting as well as computing.
         requested_cancel = cancel
@@ -205,8 +227,10 @@ class NativeWorkerClient:
                 raise TimeoutError('OCR queue timed out')
             return remaining
 
-        while not self._lock.acquire(timeout=min(.05, queue_budget())):
+        while not self._lock.acquire(timeout=0 if reuse_only else min(.05, queue_budget())):
             check_cancel(cancel)
+            if reuse_only:
+                raise WorkerBusy('Optional reader is busy')
             if background:
                 raise WorkerBusy('Foreground OCR has priority')
             if fallback_for_other_model and self._identity != identity:
@@ -219,6 +243,10 @@ class NativeWorkerClient:
             self._lock.release()
             raise
         try:
+            if reuse_only and (self._process is None or self._identity != identity
+                               or not self._has_model or self._process.poll() is not None
+                               or self._temporary_owner is not None):
+                raise WorkerBusy('Optional model is not resident')
             if (self._process is not None and self._process.poll() is None
                     and self._identity != identity and self.is_pinned(self._engine)
                     and (background or fallback_for_other_model)):
@@ -226,6 +254,8 @@ class NativeWorkerClient:
             if (self._process is not None and
                     (self._identity != identity or self._process.poll() is not None)):
                 self._stop()
+            if prepare_only and self._temporary_owner is not None:
+                raise WorkerBusy('A capture is only retaining the model between passes')
             if prepare_only and self._has_model:
                 self._send_policy()
                 return {'prepared': True, 'available': True, 'error': ''}
@@ -240,8 +270,12 @@ class NativeWorkerClient:
                         self._start(command, identity, environment, deadline, cancel, on_exit, engine)
                     self._sequence += 1
                     sequence = self._sequence
-                    data = json.dumps({'id': sequence, 'path': os.fspath(request_path),
-                                       'pinned': self.is_pinned(engine)}).encode('utf-8')
+                    owner = getattr(self._selection, 'owner', None)
+                    message = {'id': sequence, 'path': os.fspath(request_path),
+                               'pinned': self.is_pinned(engine)}
+                    if owner is not None and not (prepare_only or background):
+                        message['selection'] = True
+                    data = json.dumps(message).encode('utf-8')
                     self._process.stdin.write(data + b'\n')
                     self._process.stdin.flush()
                     result = self._read(self._responses, deadline, cancel)
@@ -252,6 +286,7 @@ class NativeWorkerClient:
                         raise ValueError('Invalid OCR response')
                     self.last_memory_bytes = result.get('resident_bytes')
                     self._has_model = result.get('retain', False)
+                    self._temporary_owner = owner if result.get('temporary') is True else None
                     if not self._has_model:
                         self._stop()
                         if prepare_only:
@@ -261,6 +296,8 @@ class NativeWorkerClient:
                     # The child may reach its idle deadline just before send.
                     # Recognition is read-only, so retrying this race is safe.
                     self._stop()
+                    if reuse_only:
+                        raise WorkerBusy('Optional model expired')
                     if attempt:
                         raise
         except WorkerBusy:
